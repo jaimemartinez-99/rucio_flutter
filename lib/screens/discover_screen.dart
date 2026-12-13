@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../providers/books_provider.dart';
 import '../services/archive_search.dart';
 import '../services/discovery_service.dart';
+import 'catalog_browser.dart';
 
 class DiscoverScreen extends ConsumerStatefulWidget {
   const DiscoverScreen({super.key});
@@ -18,7 +19,7 @@ class DiscoverScreen extends ConsumerStatefulWidget {
 class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   static const _preference = 'discover.archiveHost';
   final _form = GlobalKey<FormState>();
-  final _host = TextEditingController();
+  String _host = ArchiveSearch.hosts.first;
   final _query = TextEditingController();
   bool _spanish = false;
   bool _opening = false;
@@ -59,7 +60,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       if (mounted && revision == _revision) {
         setState(
           () => _error =
-              'Anna’s Archive ha rechazado el acceso del servidor. Puedes continuar en el navegador.',
+              'Anna’s Archive ha rechazado el acceso del servidor. Prueba la vista integrada.',
         );
       }
     } catch (_) {
@@ -100,17 +101,12 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
 
   Future<void> _details(String id) async {
     try {
-      final site = ArchiveSearch.origin(
-        _host.text.isEmpty ? 'annas-archive.gd' : _host.text,
-      );
-      if (site == null ||
-          !RegExp(r'^[a-f0-9]{32}$').hasMatch(id) ||
-          !await launchUrl(
-            site.replace(path: '/md5/$id'),
-            mode: LaunchMode.externalApplication,
-          )) {
+      final site = ArchiveSearch.origin(_host);
+      if (site == null || !RegExp(r'^[a-f0-9]{32}$').hasMatch(id)) {
         _message('No se pudo abrir la ficha.');
+        return;
       }
+      await _browse(site.replace(path: '/md5/$id'));
     } catch (_) {
       _message('No se pudo abrir la ficha.');
     }
@@ -165,15 +161,15 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((prefs) {
-      if (mounted && _host.text.isEmpty) {
-        _host.text = prefs.getString(_preference) ?? 'annas-archive.gd';
+      final saved = ArchiveSearch.origin(prefs.getString(_preference) ?? '');
+      if (mounted && saved != null) {
+        setState(() => _host = saved.host);
       }
     });
   }
 
   @override
   void dispose() {
-    _host.dispose();
     _query.dispose();
     super.dispose();
   }
@@ -184,18 +180,24 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     }
   }
 
-  Future<void> _search() async {
+  Future<void> _browse(Uri url) => Navigator.of(
+    context,
+  ).push<void>(MaterialPageRoute(builder: (_) => CatalogBrowser(search: url)));
+
+  Future<void> _search({bool external = false}) async {
     if (_opening || !_form.currentState!.validate()) return;
-    final site = ArchiveSearch.origin(_host.text)!;
+    final site = ArchiveSearch.origin(_host)!;
     final url = ArchiveSearch.search(site, _query.text, spanish: _spanish);
     setState(() => _opening = true);
     try {
-      if (await launchUrl(url, mode: LaunchMode.externalApplication)) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_preference, site.host);
-      } else {
+      if (!external) {
+        await _browse(url);
+      } else if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
         _message('No se pudo abrir el navegador.');
+        return;
       }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_preference, site.host);
     } catch (_) {
       _message('No se pudo abrir la búsqueda.');
     } finally {
@@ -256,7 +258,8 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     maxLength: 200,
                     onChanged: (_) => setState(_reset),
                     textInputAction: TextInputAction.search,
-                    onFieldSubmitted: (_) => _lookup(),
+                    onFieldSubmitted: (_) =>
+                        _source == Catalog.anna ? _search() : _lookup(),
                     decoration: InputDecoration(
                       counterText: '',
                       labelText: _source == Catalog.anna
@@ -284,11 +287,39 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: _searching ? null : _lookup,
-                    icon: const Icon(Icons.search),
-                    label: const Text('Buscar'),
-                  ),
+                  if (_source == Catalog.anna) ...[
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(_host),
+                      initialValue: _host,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Dominio del catálogo',
+                        prefixIcon: Icon(Icons.language),
+                      ),
+                      items: [
+                        for (final host in ArchiveSearch.hosts)
+                          DropdownMenuItem(value: host, child: Text(host)),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setState(() => _host = value);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _opening ? null : () => _search(),
+                      icon: const Icon(Icons.search),
+                      label: const Text('Buscar en Rucio'),
+                    ),
+                    TextButton(
+                      onPressed: _searching ? null : _lookup,
+                      child: const Text('Consultar servidor'),
+                    ),
+                  ] else
+                    FilledButton.icon(
+                      onPressed: _searching ? null : _lookup,
+                      icon: const Icon(Icons.search),
+                      label: const Text('Buscar'),
+                    ),
                   if (_searching) const LinearProgressIndicator(),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
@@ -317,26 +348,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     ),
                   ...?_hits?.map(_result),
                   if (_source == Catalog.anna) ...[
-                    const SizedBox(height: 20),
-                    Text('Búsqueda externa', style: theme.titleMedium),
-                    const Text(
-                      'El dominio solo se usa para abrir el navegador.',
-                    ),
-                    TextFormField(
-                      controller: _host,
-                      keyboardType: TextInputType.url,
-                      autocorrect: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Dominio de confianza',
-                        prefixIcon: Icon(Icons.language),
-                      ),
-                      validator: (value) =>
-                          ArchiveSearch.origin(value ?? '') == null
-                          ? 'Introduce solo el dominio, sin rutas ni claves.'
-                          : null,
-                    ),
                     OutlinedButton.icon(
-                      onPressed: _opening ? null : _search,
+                      onPressed: _opening
+                          ? null
+                          : () => _search(external: true),
                       icon: const Icon(Icons.open_in_new),
                       label: const Text('Buscar en el navegador'),
                     ),

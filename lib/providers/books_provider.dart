@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -99,16 +100,29 @@ class BooksNotifier extends StateNotifier<BooksState> {
       throw StateError('Could not read the selected EPUB file.');
     }
 
+    return uploadBytes(bytes, file.name);
+  }
+
+  Future<bool> uploadBytes(Uint8List bytes, String name, {bool fromCatalog = false}) async {
+    if (!mounted) return false;
     final metadata = await compute(_parseEpubMetadata, bytes);
     if (!mounted) return false;
-    final title = metadata['title'] ?? file.name.replaceAll('.epub', '');
+    if (fromCatalog && metadata['digest'] == null) {
+      throw const FormatException('El archivo no es un EPUB válido.');
+    }
+    final title = metadata['title'] ?? name.replaceAll('.epub', '');
     final author = metadata['author'];
     final coverBase64 = metadata['cover'];
 
     final userId = _userId;
     if (userId == null) return false;
 
-    final storagePath = '$userId/${file.name}';
+    final fileName = fromCatalog ? "catalog-${metadata['digest']}.epub" : name;
+    final storagePath = '$userId/$fileName';
+    if (fromCatalog && state.books.any((book) => book.filePath == storagePath)) {
+      throw StateError('El libro ya está en tu biblioteca.');
+    }
+    final db = _db;
     await Supabase.instance.client.storage
         .from('libros')
         .uploadBinary(storagePath, bytes);
@@ -119,12 +133,11 @@ class BooksNotifier extends StateNotifier<BooksState> {
       'author': author,
       'cover_url': coverBase64,
       'file_path': storagePath,
-      'file_size': file.size,
+      'file_size': bytes.length,
     };
 
-    await _db.from('books').insert(dbRow);
-
-    await fetchBooks();
+    await db.from('books').insert(dbRow);
+    if (mounted) await fetchBooks();
     return true;
   }
 
@@ -185,6 +198,10 @@ class BooksNotifier extends StateNotifier<BooksState> {
           final doc = XmlDocument.parse(content);
           final metadata = doc.findAllElements('metadata').firstOrNull;
           if (metadata != null) {
+            if (doc.rootElement.localName == 'package' &&
+                doc.findAllElements('spine').isNotEmpty) {
+              result['digest'] = sha256.convert(bytes).toString();
+            }
             result['title'] = _findElementText(metadata, 'dc:title') ??
                 _findElementText(metadata, 'title');
             result['author'] = _findElementText(metadata, 'dc:creator') ??

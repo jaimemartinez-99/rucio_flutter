@@ -40,7 +40,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).first, 'Quijote');
       await tester.tap(find.text('Solo español'));
-      await tester.tap(find.text('Buscar'));
+      await tester.tap(find.text('Consultar servidor'));
       await tester.pumpAndSettle();
       expect(find.textContaining('rechazado'), findsOneWidget);
       expect(discovery.calls, ['anna Quijote true']);
@@ -52,13 +52,13 @@ void main() {
     },
   );
   test('Search keeps accents and special characters inside a single query', () {
-    final site = ArchiveSearch.origin(' https://books.example/ ')!;
+    final site = ArchiveSearch.origin(' https://annas-archive.gd/ ')!;
     final uri = ArchiveSearch.search(
       site,
       ' García & hijos #1 ',
       spanish: true,
     );
-    expect(uri.origin, 'https://books.example');
+    expect(uri.origin, 'https://annas-archive.gd');
     expect(uri.path, '/search');
     expect(uri.queryParameters, {
       'q': 'García & hijos #1',
@@ -78,6 +78,10 @@ void main() {
   test('Rejects credentials, insecure links and pasted download URLs', () {
     for (final input in [
       '',
+      'https://books.example',
+      'https://annas-archive.gd.example',
+      'http://annas-archive.gl',
+      'https://user@annas-archive.pk',
       'http://books.example',
       'user:pass@books.example',
       'books.example/path',
@@ -94,20 +98,19 @@ void main() {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        'discover.archiveHost': 'untrusted.example',
+      });
       await tester.pumpWidget(
         const ProviderScope(child: MaterialApp(home: DiscoverScreen())),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Anna’s Archive'));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byType(TextFormField).last,
-        'http://invalid.example',
-      );
-      await tester.tap(find.text('Buscar en el navegador'));
+      expect(find.text('untrusted.example'), findsNothing);
+      expect(find.text(ArchiveSearch.hosts.first), findsOneWidget);
+      await tester.tap(find.text('Buscar en Rucio'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Introduce solo'), findsOneWidget);
       expect(find.textContaining('Escribe qué'), findsOneWidget);
       expect(find.text('Importar EPUB'), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -1,4 +1,10 @@
 class ArchiveSearch {
+  static const hosts = [
+    'annas-archive.gd',
+    'annas-archive.gl',
+    'annas-archive.pk',
+  ];
+
   static Uri? origin(String input) {
     final value = input.trim();
     final uri = Uri.tryParse(value.contains('://') ? value : 'https://$value');
@@ -9,7 +15,7 @@ class ArchiveSearch {
         uri.hasQuery ||
         uri.hasFragment ||
         (uri.path.isNotEmpty && uri.path != '/') ||
-        !RegExp(r'^(?:[a-z0-9-]+\.)+[a-z]{2,}$').hasMatch(uri.host)) {
+        !hosts.contains(uri.host)) {
       return null;
     }
     return Uri.https(uri.host, '/');
