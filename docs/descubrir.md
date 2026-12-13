@@ -41,7 +41,9 @@ flutter test test/catalog_download_test.dart
 
 En Windows, `flutter run -d windows --profile --dart-define-from-file=.env -t tool/catalog_browser_smoke.dart` comprueba la navegación pública en WebView2 y registra el resultado en `catalog-browser.log`. Añade `--dart-define=TEST_Z_LIBRARY=true` para comprobar los resultados de *Don Quijote* en Z-Library. Con `--dart-define=TEST_EPUB_DOWNLOAD=true` descarga una copia de *Don Quijote* de Gutenberg en Descargas y detecta el diálogo sin confirmar la subida.
 
-La comprobación de Windows consulta ambos catálogos con la sesión actual. El resultado se escribe en `discover-smoke.log` en el directorio de trabajo del proceso.
+Si además especificas `--dart-define=TEST_PUBLIC_EPUB=true` junto con `TEST_Z_LIBRARY`, la prueba intenta pulsar el enlace visible de descarga en una ficha de *Don Quijote* de Cervantes y comprueba si se abre el diálogo. Puede guardar un archivo en Descargas. No confirma la subida ni introduce credenciales.
+
+La comprobación del servidor en Windows consulta Gutenberg y Anna’s Archive con la sesión actual. El resultado se escribe en `discover-smoke.log` en el directorio de trabajo del proceso.
 
 ```powershell
 flutter run -d windows --profile --dart-define-from-file=.env -t tool/discover_smoke.dart

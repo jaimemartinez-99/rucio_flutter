@@ -57,16 +57,21 @@ Future<void> main() async {
             (() => {
               const items = Array.from(document.querySelectorAll('z-bookcard,a[href*="/book/"]'));
               let match = null;
+              let cervantes = null;
               for (const item of items) {
                 const text = item.textContent;
                 const href = item.getAttribute('href') || item.getAttribute('booklink');
                 if (!href || !/quijote/i.test(text)) continue;
                 const url = new URL(href, location.href);
                 if (url.origin !== location.origin || !url.pathname.startsWith('/book/')) continue;
-                if (/cervantes/i.test(text)) return url.pathname;
+                if (/cervantes/i.test(text)) {
+                  const year = Number(item.getAttribute('year'));
+                  if (year > 0 && year < 1900) return url.pathname;
+                  cervantes ??= url.pathname;
+                }
                 match ??= url.pathname;
               }
-              return match;
+              return cervantes ?? match;
             })()
           """);
           final summary = await controller.executeScript(r"""
@@ -95,6 +100,32 @@ Future<void> main() async {
               }))()
             """);
             report('Public record=$detail');
+            if (const bool.fromEnvironment('TEST_PUBLIC_EPUB')) {
+              final started = await controller.executeScript(r"""
+                (() => {
+                  const link = document.querySelector('a[href^="/dl/"]');
+                  const text = document.body.innerText;
+                  if (!link || location.host !== 'z-library.gy' ||
+                      !/quijote/i.test(document.title) || !/cervantes/i.test(text) ||
+                      !/epub/i.test(text) || !link.getClientRects().length ||
+                      !/log in|sign in|iniciar sesi[oó]n/i.test(text)) return false;
+                  link.click();
+                  return true;
+                })()
+              """);
+              if (started == true) {
+                for (
+                  int i = 0;
+                  i < 30 && findWidget<AlertDialog>() == null;
+                  i++
+                ) {
+                  await Future<void>.delayed(const Duration(milliseconds: 500));
+                }
+              }
+              report(
+                'Public EPUB clicked=$started prompt=${findWidget<AlertDialog>() != null}',
+              );
+            }
           }
           break;
         }
