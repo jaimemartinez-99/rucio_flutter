@@ -26,6 +26,7 @@ import '../widgets/epub_footnote_dialog.dart';
 import '../widgets/highlight_type_picker.dart';
 import '../widgets/note_editor_sheet.dart';
 import '../widgets/search_panel.dart';
+import '../widgets/rucio_loading.dart';
 import '../widgets/settings_panel.dart';
 import '../widgets/toc_drawer.dart';
 import '../widgets/translation_sheet.dart';
@@ -50,7 +51,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   Timer? _readingTimer;
   DateTime? _readingStartedAt;
   Duration _sessionReadingTime = Duration.zero;
-  double _progress = 0;
+  final _percentage = ValueNotifier<double>(0);
+  double get _progress => _percentage.value;
   String? _currentCfi;
   List<TocItem> _tocItems = [];
   bool _isLoading = true;
@@ -101,16 +103,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   Future<void> _loadBook() async {
     ReaderWebView? controller;
     try {
-      final content = await ref
-          .read(readerContentLoaderProvider)
-          .load(widget.bookId);
-      if (!mounted) {
-        await content.dispose();
-        return;
-      }
-      _readerContent = content;
       controller = ref.read(readerWebViewFactoryProvider)();
-      await controller.initialize();
+      final settings = ref.read(settingsProvider.notifier);
+      await Future.wait<void>([
+        controller.initialize(),
+        ref.read(readerContentLoaderProvider).load(widget.bookId).then((
+          content,
+        ) async {
+          if (mounted) {
+            _readerContent = content;
+          } else {
+            await content.dispose();
+          }
+        }),
+        _progressNotifier.fetchProgress(),
+        settings.initialized,
+      ]);
       if (!mounted) {
         await controller.dispose();
         return;
@@ -119,7 +127,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       _messageSubscription = controller.messages.listen(_onWebMessage);
       _errorSubscription = controller.errors.listen(_setLoadError);
       setState(() {});
-      await controller.loadHtml(content.html);
+      final reading = ref.read(settingsProvider);
+      _percentage.value = _progressNotifier.percentage;
+      final startup = jsonEncode({
+        'css': reading.buildCss(),
+        'twoColumns': reading.layout == ReadingLayout.twoColumns,
+        'cfi': widget.initialCfi ?? _progressNotifier.lastCfi,
+      }).replaceAll('<', r'\u003c');
+      await controller.loadHtml(
+        _readerContent!.html.replaceFirst(
+          'var startup = {};',
+          'var startup = $startup;',
+        ),
+      );
     } catch (error) {
       await _messageSubscription?.cancel();
       await _errorSubscription?.cancel();
@@ -174,19 +194,19 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
               ? null
               : ref.read(audioRucioProvider(_audioSession!)).page;
           if (audioPage != null && audioPage.startCfi != cfi) return;
-          final percentage = (data['percentage'] as num?)?.toDouble() ?? 0;
-          setState(() {
-            _currentCfi = cfi;
-            _progress = percentage;
-          });
+          final percentage =
+              (data['percentage'] as num?)?.toDouble() ?? _progress;
+          if (cfi.isEmpty || (cfi == _currentCfi && percentage == _progress)) {
+            return;
+          }
+          _currentCfi = cfi;
+          _percentage.value = percentage;
           _progressNotifier.saveProgress(cfi, percentage);
         case 'Toc':
           final data = jsonDecode(message) as List<dynamic>;
-          setState(() {
-            _tocItems = data
-                .map((item) => TocItem.fromJson(item as Map<String, dynamic>))
-                .toList();
-          });
+          _tocItems = data
+              .map((item) => TocItem.fromJson(item as Map<String, dynamic>))
+              .toList();
         case 'SearchResults':
           final data = jsonDecode(message) as List<dynamic>;
           final results = data
@@ -241,34 +261,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   Future<void> _onReaderReady() async {
     final controller = _webViewController;
-    if (controller == null) return;
+    if (controller == null || !_isLoading) return;
+    _startReadingTimer();
+    setState(() => _isLoading = false);
     try {
-      final settings = ref.read(settingsProvider.notifier);
       await Future.wait([
-        _progressNotifier.fetchProgress(),
-        settings.initialized,
+        _injectHighlights(controller),
+        _injectNotes(controller),
       ]);
-      if (!mounted || _webViewController != controller) return;
-      final readingSettings = ref.read(settingsProvider);
-      await controller.runJavaScript(
-        'setStyles(${jsonEncode(readingSettings.buildCss())})',
-      );
-      await controller.runJavaScript(
-        "setPageLayout('${readingSettings.layout == ReadingLayout.twoColumns ? 'two' : 'one'}')",
-      );
-      final cfi = widget.initialCfi ?? _progressNotifier.lastCfi;
-      if (cfi != null) {
-        await controller.runJavaScript('goToCfi(${jsonEncode(cfi)})');
-      }
-      if (!mounted) return;
-      await _injectHighlights(controller);
-      if (!mounted) return;
-      await _injectNotes(controller);
-      if (!mounted) return;
-      _startReadingTimer();
-      setState(() => _isLoading = false);
     } catch (error) {
-      _setLoadError('No se pudo preparar el lector: $error');
+      if (mounted) {
+        _showMessage('No se pudieron cargar las anotaciones: $error');
+      }
     }
   }
 
@@ -691,10 +695,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         loadPage: _requestAudioPage,
         onPageChanged: (page) async {
           if (mounted) {
-            setState(() {
-              _currentCfi = page.startCfi;
-              _progress = page.percentage ?? _progress;
-            });
+            _currentCfi = page.startCfi;
+            _percentage.value = page.percentage ?? _progress;
             _progressNotifier.saveProgress(page.startCfi, _progress);
             if (_appInForeground) {
               await _webViewController?.runJavaScript(
@@ -799,6 +801,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _searchFocusNode.dispose();
     _readerFocusNode.dispose();
     _footnote.dispose();
+    _percentage.dispose();
     if (Platform.isAndroid) {
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
@@ -844,9 +847,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                       child: Row(
                         children: [
-                          Text(
-                            '${_progress.toStringAsFixed(0)}% leído',
-                            style: Theme.of(context).textTheme.labelLarge,
+                          ValueListenableBuilder<double>(
+                            valueListenable: _percentage,
+                            builder: (context, value, _) => Text(
+                              '${value.toStringAsFixed(0)}% leído',
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Text('Sesión: $_readingTimeLabel'),
@@ -945,10 +951,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   width: _audioReaderSize?.width,
                   height: _audioReaderSize?.height,
                   child: _webViewController!.buildView(),
-                )
-              else
-                const Center(child: CircularProgressIndicator()),
-              if (_isLoading) const Center(child: CircularProgressIndicator()),
+                ),
+              if (_isLoading)
+                const ColoredBox(
+                  color: Color(0xFF0F0E17),
+                  child: RucioLoading(),
+                ),
               Positioned(
                 left: 0,
                 right: 0,
@@ -957,9 +965,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(2),
                   ),
-                  child: LinearProgressIndicator(
-                    value: _progress / 100,
-                    minHeight: 3,
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: _percentage,
+                    builder: (_, value, _) => LinearProgressIndicator(
+                      value: value / 100,
+                      minHeight: 3,
+                    ),
                   ),
                 ),
               ),

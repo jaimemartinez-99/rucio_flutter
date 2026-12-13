@@ -22,6 +22,7 @@ import 'package:rucio_flutter/services/google_tts_service.dart';
 import 'package:rucio_flutter/services/reader_content_loader.dart';
 import 'package:rucio_flutter/services/reader_webview.dart';
 import 'package:rucio_flutter/widgets/audiorucio_player.dart';
+import 'package:rucio_flutter/widgets/rucio_loading.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -168,12 +169,12 @@ void main() {
         for (
           var attempt = 0;
           attempt < 100 &&
-              find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+              find.byType(RucioLoading).evaluate().isNotEmpty;
           attempt++
         ) {
           await tester.pump(const Duration(milliseconds: 200));
         }
-        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.byType(RucioLoading), findsNothing);
         await tester.tap(find.byTooltip('Herramientas de lectura'));
         await tester.pumpAndSettle();
         expect(find.text('Iniciar Audiorucio'), findsOneWidget);

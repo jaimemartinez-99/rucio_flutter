@@ -82,6 +82,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/icon/icon.png
     - assets/reader.html
     - assets/epubjs/epub.min.js
     - assets/epubjs/jszip.min.js

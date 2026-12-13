@@ -13,7 +13,7 @@ final bookProgressesProvider =
   try {
     final response = await db
         .from('reading_progress')
-        .select()
+        .select('book_id,percentage')
         .eq('user_id', userId);
 
     final map = <String, double>{};

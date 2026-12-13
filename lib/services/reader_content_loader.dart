@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/supabase_client_provider.dart';
 import '../models/book.dart';
+import '../providers/books_provider.dart';
 import 'cache_service.dart';
 
 class ReaderContent {
@@ -22,7 +23,14 @@ class ReaderContent {
 }
 
 class ReaderContentLoader {
-  ReaderContentLoader({required this.client, required this.database});
+  ReaderContentLoader({
+    required this.client,
+    required this.database,
+    this.library,
+  });
+
+  final List<Book> Function()? library;
+  late final Future<String> _template = _loadTemplate();
 
   final SupabaseClient client;
   final SupabaseClient database;
@@ -33,13 +41,23 @@ class ReaderContentLoader {
     if (userId == null) {
       throw StateError('Tu sesión ha caducado. Inicia sesión de nuevo.');
     }
-    final book = await database
-        .from('books')
-        .select()
-        .eq('id', bookId)
-        .eq('user_id', userId)
-        .single();
-    final filePath = book['file_path'] as String?;
+    final cachedBook = library
+        ?.call()
+        .where((b) => b.id == bookId && b.userId == userId)
+        .firstOrNull;
+    final book =
+        cachedBook ??
+        Book.fromJson(
+          await database
+              .from('books')
+              .select(
+                'id,user_id,title,author,file_path,file_size,created_at,epub_deleted_at',
+              )
+              .eq('id', bookId)
+              .eq('user_id', userId)
+              .single(),
+        );
+    final filePath = book.filePath;
     if (filePath == null) throw StateError('Este EPUB ya no está disponible.');
 
     var epubPath = await _cache.getCachedEpubPath(bookId);
@@ -53,7 +71,7 @@ class ReaderContentLoader {
     return ReaderContent(
       html: content.html,
       server: content.server,
-      book: Book.fromJson(book),
+      book: book,
     );
   }
 
@@ -61,6 +79,16 @@ class ReaderContentLoader {
     if (await File(epubPath).length() == 0) {
       throw StateError('El EPUB descargado está vacío.');
     }
+    final template = await _template;
+    final local = await _cache.serveEpub(epubPath);
+    final html = template.replaceFirst(
+      '{{{EPUB_URL_JSON}}}',
+      jsonEncode(local.url),
+    );
+    return ReaderContent(html: html, server: local.server);
+  }
+
+  Future<String> _loadTemplate() async {
     final sources = await Future.wait([
       rootBundle.loadString('assets/reader.html'),
       rootBundle.loadString('assets/epubjs/jszip.min.js'),
@@ -70,18 +98,14 @@ class ReaderContentLoader {
       rootBundle.loadString('assets/epubjs/navigation.js'),
       rootBundle.loadString('assets/epubjs/claude_context.js'),
     ]);
-    var html = sources[0]
+    return sources[0]
         .replaceFirst('{{{JSZIP_SOURCE}}}', sources[1])
         .replaceFirst('{{{EPUBJS_SOURCE}}}', sources[2])
         .replaceFirst('{{{FOOTNOTES_SOURCE}}}', sources[3])
         .replaceFirst('{{{AUDIORUCIO_SOURCE}}}', sources[4])
         .replaceFirst('{{{NAVIGATION_SOURCE}}}', sources[5])
-        .replaceFirst('{{{CLAUDE_CONTEXT_SOURCE}}}', sources[6]);
-    final local = await _cache.serveEpub(epubPath);
-    html = html
-        .replaceFirst('{{{EPUB_URL_JSON}}}', jsonEncode(local.url))
+        .replaceFirst('{{{CLAUDE_CONTEXT_SOURCE}}}', sources[6])
         .replaceFirst('{{{EPUB_DATA_JSON}}}', 'null');
-    return ReaderContent(html: html, server: local.server);
   }
 }
 
@@ -89,5 +113,6 @@ final readerContentLoaderProvider = Provider<ReaderContentLoader>((ref) {
   return ReaderContentLoader(
     client: Supabase.instance.client,
     database: ref.read(supabaseClientProvider),
+    library: () => ref.read(booksProvider).books,
   );
 });

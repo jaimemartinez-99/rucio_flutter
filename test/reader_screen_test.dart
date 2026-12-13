@@ -25,6 +25,8 @@ class FakeReaderWebView implements ReaderWebView {
   final failures = StreamController<String>.broadcast(sync: true);
   final scripts = <String>[];
   bool disposed = false;
+  String? loadedHtml;
+  int builds = 0;
   Map<String, dynamic>? claudeContext;
   String? claudeError;
 
@@ -39,6 +41,7 @@ class FakeReaderWebView implements ReaderWebView {
 
   @override
   Future<void> loadHtml(String html) async {
+    loadedHtml = html;
     events.add(const ReaderWebMessage('ReaderReady', ''));
   }
 
@@ -63,7 +66,10 @@ class FakeReaderWebView implements ReaderWebView {
   }
 
   @override
-  Widget buildView() => const SizedBox.expand(key: Key('reader-webview'));
+  Widget buildView() {
+    builds++;
+    return const SizedBox.expand(key: Key('reader-webview'));
+  }
 
   @override
   Future<void> dispose() async {
@@ -89,7 +95,7 @@ class FakeReaderWebView implements ReaderWebView {
 class FakeContentLoader implements ReaderContentLoader {
   @override
   Future<ReaderContent> load(String bookId) async =>
-      const ReaderContent(html: '<html></html>');
+      const ReaderContent(html: '<script>var startup = {};</script>');
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -125,6 +131,15 @@ class FakeNotes extends NotesNotifier {
 
 class FakeProgress extends ProgressNotifier {
   FakeProgress(Ref ref) : super(ref, 'book');
+
+  @override
+  String get lastCfi => 'saved';
+
+  @override
+  double get percentage => 43;
+
+  @override
+  void saveProgress(String cfi, double pct) {}
 
   @override
   Future<void> fetchProgress() async {}
@@ -184,6 +199,28 @@ Future<RecordingHighlights> openReader(
 }
 
 void main() {
+  for (final width in [390.0, 800.0, 1440.0]) {
+    testWidgets(
+      'Reader restores progress without rebuilding WebView at $width',
+      (tester) async {
+        final view = FakeReaderWebView();
+        await openReader(tester, view, Size(width, 844));
+        expect(view.loadedHtml, contains('"cfi":"saved"'));
+        final builds = view.builds;
+        for (final pct in [null, 47]) {
+          view.events.add(
+            ReaderWebMessage(
+              'Relocated',
+              jsonEncode({'cfi': 'page', 'percentage': pct}),
+            ),
+          );
+          await tester.pump();
+          expect(find.text('${pct ?? 43}% leído'), findsOneWidget);
+          expect(view.builds, builds);
+        }
+      },
+    );
+  }
   testWidgets(
     'Claude selection preserves its range and receives the extracted prefix',
     (tester) async {

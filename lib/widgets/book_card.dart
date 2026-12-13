@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/book.dart';
+import 'rucio_loading.dart';
 
 class BookCard extends StatefulWidget {
   final Book book;
@@ -25,31 +27,37 @@ class BookCard extends StatefulWidget {
 }
 
 class _BookCardState extends State<BookCard> {
-  Uint8List? _coverBytes;
+  static final _covers = <Book, Future<Uint8List?>>{};
+  Future<Uint8List?>? _cover;
 
   @override
   void initState() {
     super.initState();
-    _decodeCover();
+    _loadCover();
   }
 
   @override
   void didUpdateWidget(BookCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.book.coverUrl != widget.book.coverUrl) _decodeCover();
+    if (oldWidget.book.coverUrl != widget.book.coverUrl) _loadCover();
   }
 
-  void _decodeCover() {
+  void _loadCover() {
     final dataUrl = widget.book.coverUrl;
     if (dataUrl == null) {
-      _coverBytes = null;
+      _cover = null;
       return;
     }
+    _cover = _covers.remove(widget.book) ?? compute(_decodeCover, dataUrl);
+    _covers[widget.book] = _cover!;
+    if (_covers.length > 32) _covers.remove(_covers.keys.first);
+  }
+
+  static Uint8List? _decodeCover(String dataUrl) {
     try {
-      final encoded = dataUrl.contains(',') ? dataUrl.split(',').last : dataUrl;
-      _coverBytes = base64Decode(encoded);
+      return base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1));
     } catch (_) {
-      _coverBytes = null;
+      return null;
     }
   }
 
@@ -64,16 +72,29 @@ class _BookCardState extends State<BookCard> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: _coverBytes != null
+              child: _cover != null
                   ? Container(
                       color: const Color(0xFF252336),
                       padding: const EdgeInsets.all(6),
-                      child: Image.memory(
-                        _coverBytes!,
-                        cacheWidth: 600,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _placeholder(context),
+                      child: FutureBuilder<Uint8List?>(
+                        future: _cover,
+                        builder: (context, snapshot) {
+                          const loading = RucioLoading(size: 60);
+                          if (snapshot.connectionState != ConnectionState.done) {
+                            return loading;
+                          }
+                          final bytes = snapshot.data;
+                          if (bytes == null) return _placeholder(context);
+                          return Image.memory(
+                            bytes,
+                            cacheWidth: 480,
+                            fit: BoxFit.contain,
+                            frameBuilder: (_, child, frame, _) =>
+                                frame == null ? loading : child,
+                            errorBuilder: (context, error, stackTrace) =>
+                                _placeholder(context),
+                          );
+                        },
                       ),
                     )
                   : _placeholder(context),

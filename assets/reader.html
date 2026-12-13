@@ -33,11 +33,13 @@
   <script>
     var book, rendition;
     var readerReady = false;
-    var readerCss = '';
+    var startup = {};
+    var readerCss = startup.css || '';
+    var locationsReady = false;
     var epubUrl = {{{EPUB_URL_JSON}}};
     var epubData = {{{EPUB_DATA_JSON}}};
     var pageTurnInProgress = false;
-    var lastPageTurnAt = 0;
+    var pendingTurn = null;
     var searchGeneration = 0;
     var footnotes;
 
@@ -69,7 +71,8 @@
         load: function(path) { return book.load(path); },
         post: function(note) { postToFlutter('Footnote', JSON.stringify(note)); }
       });
-      rendition = book.renderTo(document.getElementById("viewer"), { width: "100%", height: "100%", flow: "paginated", spread: "none" });
+      if (readerCss) setStyles(readerCss);
+      rendition = book.renderTo(document.getElementById("viewer"), { width: "100%", height: "100%", flow: "paginated", spread: startup.twoColumns ? "always" : "none" });
       if (!rendition) { showError('renderTo returned undefined'); }
       rendition.hooks.content.register(function(contents) {
         applyContentStyles(contents);
@@ -79,17 +82,19 @@
       });
 
       var displayPromise = book.opened.then(function() {
-        return rendition.display();
+        return rendition.display(startup.cfi || undefined);
       }).then(function() {
         readerReady = true;
         postToFlutter('ReaderReady', '');
         if (book.locations) {
-          book.locations.generate(1200).then(function() {
-            var loc = rendition.currentLocation ? rendition.currentLocation() : null;
-            if (!loc || !loc.start) return;
-            var pct = book.locations.percentageFromCfi(loc.start.cfi);
-            postToFlutter('Relocated', JSON.stringify({ cfi: loc.start.cfi, href: loc.start.href || '', percentage: Math.round(pct * 10000) / 100 }));
-          }).catch(function() {});
+          requestAnimationFrame(function() {
+            setTimeout(function() {
+              book.locations.generate(1200).then(function() {
+                locationsReady = true;
+                reportLocation(rendition.currentLocation());
+              }).catch(function() {});
+            }, 0);
+          });
         }
       }).catch(function(err) {
         showError('Book load failed: ' + (err.message || err));
@@ -101,12 +106,13 @@
         postToFlutter('Toc', '[]');
       });
 
-      rendition.on("relocated", function(loc) {
+      function reportLocation(loc) {
         if (!loc || !loc.start) return;
         var cfi = loc.start.cfi;
-        var pct = book.locations ? book.locations.percentageFromCfi(cfi) : 0;
-        postToFlutter('Relocated', JSON.stringify({ cfi: cfi, href: loc.start.href || '', percentage: Math.round(pct * 10000) / 100 }));
-      });
+        var pct = locationsReady ? book.locations.percentageFromCfi(cfi) : null;
+        postToFlutter('Relocated', JSON.stringify({ cfi: cfi, href: loc.start.href || '', percentage: pct == null ? null : Math.round(pct * 10000) / 100 }));
+      }
+      rendition.on("relocated", reportLocation);
 
       rendition.on("selected", function(cfiRange, contents) {
         var selection = contents.window.getSelection();
@@ -136,17 +142,20 @@
     }, 20000);
 
     function turnPage(direction) {
-      var now = Date.now();
-      if (!rendition || pageTurnInProgress || now - lastPageTurnAt < 180) return;
-      pageTurnInProgress = true;
-      lastPageTurnAt = now;
-      try {
-        Promise.resolve(rendition[direction]())
-          .catch(function() {})
-          .then(function() { pageTurnInProgress = false; });
-      } catch (e) {
-        pageTurnInProgress = false;
+      if (!readerReady) return;
+      if (pageTurnInProgress) {
+        pendingTurn = direction;
+        return;
       }
+      pageTurnInProgress = true;
+      Promise.resolve().then(function() {
+        return rendition[direction]();
+      }).catch(function() {}).then(function() {
+        pageTurnInProgress = false;
+        var next = pendingTurn;
+        pendingTurn = null;
+        if (next) turnPage(next);
+      });
     }
     function prevPage() { turnPage('prev'); }
     function nextPage() { turnPage('next'); }

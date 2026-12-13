@@ -3,12 +3,14 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:xml/xml.dart';
 
 import '../config/supabase_client_provider.dart';
 import '../models/book.dart';
+import 'auth_provider.dart';
 
 class BooksState {
   final List<Book> books;
@@ -70,9 +72,11 @@ class BooksNotifier extends StateNotifier<BooksState> {
           .map((json) => Book.fromJson(json as Map<String, dynamic>))
           .toList();
 
-      state = state.copyWith(books: books, isLoading: false);
+      if (mounted && userId == _userId) {
+        state = state.copyWith(books: books, isLoading: false);
+      }
     } catch (_) {
-      state = state.copyWith(isLoading: false);
+      if (mounted) state = state.copyWith(isLoading: false);
     }
   }
 
@@ -95,7 +99,8 @@ class BooksNotifier extends StateNotifier<BooksState> {
       throw StateError('Could not read the selected EPUB file.');
     }
 
-    final metadata = _parseEpubMetadata(bytes);
+    final metadata = await compute(_parseEpubMetadata, bytes);
+    if (!mounted) return;
     final title = metadata['title'] ?? file.name.replaceAll('.epub', '');
     final author = metadata['author'];
     final coverBase64 = metadata['cover'];
@@ -154,7 +159,7 @@ class BooksNotifier extends StateNotifier<BooksState> {
     await fetchBooks();
   }
 
-  Map<String, String?> _parseEpubMetadata(Uint8List bytes) {
+  static Map<String, String?> _parseEpubMetadata(Uint8List bytes) {
     final result = <String, String?>{'title': null, 'author': null, 'cover': null};
 
     try {
@@ -240,7 +245,7 @@ class BooksNotifier extends StateNotifier<BooksState> {
     return result;
   }
 
-  String? _findElementText(XmlElement parent, String tagName) {
+  static String? _findElementText(XmlElement parent, String tagName) {
     for (final node in parent.children) {
       if (node is XmlElement) {
         final local = node.localName;
@@ -260,5 +265,6 @@ class BooksNotifier extends StateNotifier<BooksState> {
 
 final booksProvider =
     StateNotifierProvider<BooksNotifier, BooksState>((ref) {
+  ref.watch(authProvider.select((state) => state.user?.id));
   return BooksNotifier(ref);
 });

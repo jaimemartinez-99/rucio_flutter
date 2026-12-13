@@ -11,6 +11,7 @@ import '../providers/auth_provider.dart';
 import '../providers/book_progresses_provider.dart';
 import '../providers/books_provider.dart';
 import '../widgets/book_card.dart';
+import '../widgets/rucio_loading.dart';
 import '../widgets/book_info_dialog.dart';
 import '../widgets/app_update_dialog.dart';
 
@@ -270,8 +271,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ],
       ),
-      body: state.isLoading
-          ? const Center(child: CircularProgressIndicator())
+      body: state.isLoading && state.books.isEmpty
+          ? const RucioLoading()
           : filtered.isEmpty
           ? Center(
               child: Column(
@@ -316,6 +317,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     itemBuilder: (context, index) {
                       final book = filtered[index];
                       return BookCard(
+                        key: ValueKey(book.id),
                         book: book,
                         progress: progressMap[book.id] ?? 0,
                         onLongPress: () => _manageBook(book),
