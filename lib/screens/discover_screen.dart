@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../providers/books_provider.dart';
 import '../services/archive_search.dart';
+import '../services/discovery_service.dart';
 
 class DiscoverScreen extends ConsumerStatefulWidget {
   const DiscoverScreen({super.key});
@@ -21,13 +23,150 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   bool _spanish = false;
   bool _opening = false;
   bool _uploading = false;
+  Catalog _source = Catalog.gutenberg;
+  List<DiscoveryHit>? _hits;
+  bool _searching = false;
+  String? _error;
+  String? _adding;
+  final _added = <String, String>{};
+  int _revision = 0;
+
+  void _reset() {
+    _revision++;
+    _hits = null;
+    _error = null;
+    _searching = false;
+  }
+
+  Future<void> _lookup() async {
+    final query = _query.text.trim();
+    if (query.isEmpty) {
+      _message('Escribe qué quieres buscar.');
+      return;
+    }
+    final revision = ++_revision;
+    setState(() {
+      _searching = true;
+      _hits = null;
+      _error = null;
+    });
+    try {
+      final hits = await ref
+          .read(discoveryProvider)
+          .search(_source, query, _spanish);
+      if (mounted && revision == _revision) setState(() => _hits = hits);
+    } on ArchiveAccessDenied {
+      if (mounted && revision == _revision) {
+        setState(
+          () => _error =
+              'Anna’s Archive ha rechazado el acceso del servidor. Puedes continuar en el navegador.',
+        );
+      }
+    } catch (_) {
+      if (mounted && revision == _revision) {
+        setState(
+          () => _error = _source == Catalog.anna
+              ? 'Anna’s Archive no ha devuelto resultados verificables. Prueba en el navegador o consulta Gutenberg.'
+              : 'No se pudo consultar Gutenberg. Vuelve a intentarlo.',
+        );
+      }
+    } finally {
+      if (mounted && revision == _revision) setState(() => _searching = false);
+    }
+  }
+
+  Future<void> _add(String id) async {
+    if (_adding != null) return;
+    setState(() => _adding = id);
+    try {
+      final books = ref.read(booksProvider.notifier);
+      final result = await ref.read(discoveryProvider).importGutenberg(id);
+      if (books.mounted) await books.fetchBooks();
+      if (!mounted) return;
+      setState(() => _added[id] = result.id);
+      _message(
+        result.duplicate
+            ? 'Ya estaba en tu biblioteca.'
+            : 'Libro añadido a tu biblioteca.',
+      );
+    } catch (_) {
+      _message(
+        'No se pudo confirmar la importación. Revisa tu biblioteca antes de reintentar.',
+      );
+    } finally {
+      if (mounted) setState(() => _adding = null);
+    }
+  }
+
+  Future<void> _details(String id) async {
+    try {
+      final site = ArchiveSearch.origin(
+        _host.text.isEmpty ? 'annas-archive.gd' : _host.text,
+      );
+      if (site == null ||
+          !RegExp(r'^[a-f0-9]{32}$').hasMatch(id) ||
+          !await launchUrl(
+            site.replace(path: '/md5/$id'),
+            mode: LaunchMode.externalApplication,
+          )) {
+        _message('No se pudo abrir la ficha.');
+      }
+    } catch (_) {
+      _message('No se pudo abrir la ficha.');
+    }
+  }
+
+  Widget _result(DiscoveryHit hit) {
+    final bookId = _added[hit.id];
+    return Card(
+      child: ListTile(
+        leading: _source == Catalog.gutenberg
+            ? SizedBox(
+                width: 38,
+                height: 54,
+                child: Image.network(
+                  'https://www.gutenberg.org/cache/epub/${hit.id}/pg${hit.id}.cover.small.jpg',
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) =>
+                      const Icon(Icons.menu_book_outlined),
+                ),
+              )
+            : null,
+        title: Text(hit.title, maxLines: 3, overflow: TextOverflow.ellipsis),
+        subtitle: hit.author.isEmpty
+            ? null
+            : Text(hit.author, maxLines: 2, overflow: TextOverflow.ellipsis),
+        trailing: _source == Catalog.anna
+            ? IconButton(
+                tooltip: 'Abrir ficha',
+                icon: const Icon(Icons.open_in_new),
+                onPressed: () => _details(hit.id),
+              )
+            : _adding == hit.id
+            ? const SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : bookId != null
+            ? TextButton(
+                onPressed: () => context.push('/reader/$bookId'),
+                child: const Text('Leer'),
+              )
+            : IconButton.filled(
+                tooltip: 'Añadir a mi biblioteca',
+                onPressed: _adding == null ? () => _add(hit.id) : null,
+                icon: const Icon(Icons.add),
+              ),
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((prefs) {
       if (mounted && _host.text.isEmpty) {
-        _host.text = prefs.getString(_preference) ?? '';
+        _host.text = prefs.getString(_preference) ?? 'annas-archive.gd';
       }
     });
   }
@@ -93,34 +232,37 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
-                  Text('Anna’s Archive', style: theme.headlineSmall),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'La búsqueda se abrirá en tu navegador. Rucio solo recuerda el dominio en este dispositivo.',
+                  SegmentedButton<Catalog>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: Catalog.anna,
+                        label: Text('Anna’s Archive'),
+                      ),
+                      ButtonSegment(
+                        value: Catalog.gutenberg,
+                        label: Text('Gutenberg'),
+                      ),
+                    ],
+                    selected: {_source},
+                    onSelectionChanged: (value) => setState(() {
+                      _source = value.single;
+                      _reset();
+                    }),
                   ),
                   const SizedBox(height: 24),
                   TextFormField(
-                    controller: _host,
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: 'Dominio de confianza',
-                      prefixIcon: Icon(Icons.language),
-                    ),
-                    validator: (value) =>
-                        ArchiveSearch.origin(value ?? '') == null
-                        ? 'Introduce solo el dominio, sin rutas ni claves.'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
                     controller: _query,
+                    maxLength: 200,
+                    onChanged: (_) => setState(_reset),
                     textInputAction: TextInputAction.search,
-                    onFieldSubmitted: (_) => _search(),
-                    decoration: const InputDecoration(
-                      labelText: 'Título, autor o ISBN',
-                      prefixIcon: Icon(Icons.search),
+                    onFieldSubmitted: (_) => _lookup(),
+                    decoration: InputDecoration(
+                      counterText: '',
+                      labelText: _source == Catalog.anna
+                          ? 'Título, autor o ISBN'
+                          : 'Título o autor',
+                      prefixIcon: const Icon(Icons.search),
                     ),
                     validator: (value) => (value ?? '').trim().isEmpty
                         ? 'Escribe qué quieres buscar.'
@@ -134,16 +276,71 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       FilterChip(
                         label: const Text('Solo español'),
                         selected: _spanish,
-                        onSelected: (value) => setState(() => _spanish = value),
+                        onSelected: (value) => setState(() {
+                          _spanish = value;
+                          _reset();
+                        }),
                       ),
                     ],
                   ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
-                    onPressed: _opening ? null : _search,
-                    icon: const Icon(Icons.open_in_new),
-                    label: const Text('Buscar en el navegador'),
+                    onPressed: _searching ? null : _lookup,
+                    icon: const Icon(Icons.search),
+                    label: const Text('Buscar'),
                   ),
+                  if (_searching) const LinearProgressIndicator(),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_error!),
+                    if (_source == Catalog.anna)
+                      TextButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _source = Catalog.gutenberg;
+                            _reset();
+                          });
+                          _lookup();
+                        },
+                        icon: const Icon(Icons.search),
+                        label: const Text('Buscar en Gutenberg'),
+                      ),
+                  ],
+                  if (_hits?.isEmpty == true)
+                    const Text('Sin coincidencias en esta página.'),
+                  if (_source == Catalog.gutenberg)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'Pulsa + para guardar el EPUB directamente en tu biblioteca.',
+                      ),
+                    ),
+                  ...?_hits?.map(_result),
+                  if (_source == Catalog.anna) ...[
+                    const SizedBox(height: 20),
+                    Text('Búsqueda externa', style: theme.titleMedium),
+                    const Text(
+                      'El dominio solo se usa para abrir el navegador.',
+                    ),
+                    TextFormField(
+                      controller: _host,
+                      keyboardType: TextInputType.url,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Dominio de confianza',
+                        prefixIcon: Icon(Icons.language),
+                      ),
+                      validator: (value) =>
+                          ArchiveSearch.origin(value ?? '') == null
+                          ? 'Introduce solo el dominio, sin rutas ni claves.'
+                          : null,
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _opening ? null : _search,
+                      icon: const Icon(Icons.open_in_new),
+                      label: const Text('Buscar en el navegador'),
+                    ),
+                  ],
                   const Divider(height: 52),
                   Text('Añadir a mi biblioteca', style: theme.titleLarge),
                   const SizedBox(height: 8),

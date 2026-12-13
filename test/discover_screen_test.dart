@@ -4,8 +4,53 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:rucio_flutter/screens/discover_screen.dart';
 import 'package:rucio_flutter/services/archive_search.dart';
+import 'package:rucio_flutter/services/discovery_service.dart';
+
+class _Discovery implements DiscoveryService {
+  final calls = <String>[];
+  @override
+  Future<List<DiscoveryHit>> search(
+    Catalog source,
+    String query,
+    bool spanish,
+  ) async {
+    calls.add('${source.name} $query $spanish');
+    if (source == Catalog.anna) throw const ArchiveAccessDenied();
+    return [(id: '2000', title: 'Don Quijote', author: 'Cervantes')];
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
+  testWidgets(
+    'A rejected archive search preserves the query for an explicit fallback',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final discovery = _Discovery();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [discoveryProvider.overrideWithValue(discovery)],
+          child: const MaterialApp(home: DiscoverScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Anna’s Archive'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, 'Quijote');
+      await tester.tap(find.text('Solo español'));
+      await tester.tap(find.text('Buscar'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('rechazado'), findsOneWidget);
+      expect(discovery.calls, ['anna Quijote true']);
+      await tester.tap(find.text('Buscar en Gutenberg'));
+      await tester.pumpAndSettle();
+      expect(discovery.calls.last, 'gutenberg Quijote true');
+      expect(find.text('Don Quijote'), findsOneWidget);
+      expect(find.byTooltip('Añadir a mi biblioteca'), findsOneWidget);
+    },
+  );
   test('Search keeps accents and special characters inside a single query', () {
     final site = ArchiveSearch.origin(' https://books.example/ ')!;
     final uri = ArchiveSearch.search(
@@ -54,6 +99,12 @@ void main() {
         const ProviderScope(child: MaterialApp(home: DiscoverScreen())),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Anna’s Archive'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField).last,
+        'http://invalid.example',
+      );
       await tester.tap(find.text('Buscar en el navegador'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Introduce solo'), findsOneWidget);
