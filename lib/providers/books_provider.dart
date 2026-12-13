@@ -84,14 +84,14 @@ class BooksNotifier extends StateNotifier<BooksState> {
     state = state.copyWith(searchQuery: query);
   }
 
-  Future<void> uploadEpub() async {
+  Future<bool> uploadEpub() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['epub'],
       withData: true,
     );
 
-    if (result == null || result.files.isEmpty) return;
+    if (result == null || result.files.isEmpty || !mounted) return false;
 
     final file = result.files.first;
     final bytes = file.bytes;
@@ -100,13 +100,13 @@ class BooksNotifier extends StateNotifier<BooksState> {
     }
 
     final metadata = await compute(_parseEpubMetadata, bytes);
-    if (!mounted) return;
+    if (!mounted) return false;
     final title = metadata['title'] ?? file.name.replaceAll('.epub', '');
     final author = metadata['author'];
     final coverBase64 = metadata['cover'];
 
     final userId = _userId;
-    if (userId == null) return;
+    if (userId == null) return false;
 
     final storagePath = '$userId/${file.name}';
     await Supabase.instance.client.storage
@@ -125,6 +125,7 @@ class BooksNotifier extends StateNotifier<BooksState> {
     await _db.from('books').insert(dbRow);
 
     await fetchBooks();
+    return true;
   }
 
   Future<void> removeEpub(Book book) async {

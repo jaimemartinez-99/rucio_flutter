@@ -222,7 +222,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 hintText: 'Buscar por título o autor',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: state.searchQuery.isEmpty
-                    ? null
+                    ? IconButton(
+                        icon: const Icon(Icons.explore_outlined),
+                        tooltip: 'Descubrir',
+                        onPressed: () => context.push('/discover'),
+                      )
                     : IconButton(
                         tooltip: 'Limpiar búsqueda',
                         icon: const Icon(Icons.close),
