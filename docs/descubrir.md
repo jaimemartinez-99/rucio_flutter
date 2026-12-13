@@ -1,6 +1,12 @@
 # Descubrir
 
-Abre la brújula del buscador vacío en la biblioteca. Rucio usa la sesión de Supabase para consultar la función `rucio-discover`.
+Abre la brújula del buscador vacío en la biblioteca. La función `rucio-discover` se usa para Gutenberg y la consulta opcional al servidor de Anna’s Archive.
+
+## Z-Library
+
+Pulsa **Abrir Z-Library** para visitar la portada o introduce un título, autor o ISBN y pulsa **Buscar en Rucio**. La vista integrada abre la búsqueda directamente en `z-library.gy` con el filtro EPUB y, si lo activas, el de español. La consulta de Z-Library no pasa por la función de Supabase.
+
+Si el catálogo requiere una verificación o iniciar sesión, completa ese paso en el sitio. Las condiciones de acceso y la disponibilidad de los archivos dependen del catálogo. Rucio no solicita una clave de Z-Library. El botón **Buscar en el navegador** abre el navegador externo, cuya sesión puede ser distinta.
 
 ## Project Gutenberg
 
@@ -12,11 +18,15 @@ El servidor consulta los derechos que declara la ficha de Gutenberg, descarga el
 
 Selecciona el dominio del catálogo y pulsa **Buscar en Rucio**. La vista integrada conserva la consulta, el filtro EPUB y el idioma. Puedes navegar, volver atrás, repetir la búsqueda o cerrar la vista. Las verificaciones y los posibles rechazos de acceso dependen del sitio. El selector solo contiene los tres dominios publicados por el proyecto al implementar esta versión.
 
+**Consultar servidor** mantiene la consulta opcional de Supabase sin claves ni cookies. La función usa sus propios dominios. También puedes abrir la búsqueda en el navegador del sistema.
+
+## Importar desde la vista integrada
+
 En Windows, mientras está abierta la vista integrada, Rucio detecta archivos EPUB nuevos en Descargas, incluidos los que puedan proceder de otra aplicación. Comprueba el nombre antes de confirmar. En Android la WebView ofrece importar la descarga desde una URL HTTPS directa, sin reenviar la sesión web. Si el servidor pide cookies o el archivo se guarda en otra carpeta, selecciona **Importar EPUB**.
 
 La importación directa requiere confirmación, admite hasta 32 MiB y utiliza la huella SHA-256 del archivo para distinguir descargas del catálogo. Las copias importadas por otras vías tienen nombres independientes.
 
-**Consultar servidor** mantiene la consulta opcional de Supabase sin claves ni cookies. La función usa sus propios dominios. También puedes abrir la búsqueda en el navegador del sistema.
+Al confirmar la importación directa, espera a que se complete la subida para pulsar **Leer ahora**.
 
 ## Verificación
 
@@ -29,7 +39,7 @@ flutter test
 flutter test test/catalog_download_test.dart
 ```
 
-En Windows, `flutter run -d windows --profile --dart-define-from-file=.env -t tool/catalog_browser_smoke.dart` comprueba la navegación pública en WebView2 y registra el resultado en `catalog-browser.log`. Con `--dart-define=TEST_EPUB_DOWNLOAD=true` descarga una copia de *Don Quijote* de Gutenberg en Descargas y detecta el diálogo sin confirmar la subida.
+En Windows, `flutter run -d windows --profile --dart-define-from-file=.env -t tool/catalog_browser_smoke.dart` comprueba la navegación pública en WebView2 y registra el resultado en `catalog-browser.log`. Añade `--dart-define=TEST_Z_LIBRARY=true` para comprobar los resultados de *Don Quijote* en Z-Library. Con `--dart-define=TEST_EPUB_DOWNLOAD=true` descarga una copia de *Don Quijote* de Gutenberg en Descargas y detecta el diálogo sin confirmar la subida.
 
 La comprobación de Windows consulta ambos catálogos con la sesión actual. El resultado se escribe en `discover-smoke.log` en el directorio de trabajo del proceso.
 

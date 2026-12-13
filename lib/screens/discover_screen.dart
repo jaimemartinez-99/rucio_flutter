@@ -24,7 +24,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   bool _spanish = false;
   bool _opening = false;
   bool _uploading = false;
-  Catalog _source = Catalog.gutenberg;
+  Catalog _source = Catalog.zLibrary;
   List<DiscoveryHit>? _hits;
   bool _searching = false;
   String? _error;
@@ -185,9 +185,15 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   ).push<void>(MaterialPageRoute(builder: (_) => CatalogBrowser(search: url)));
 
   Future<void> _search({bool external = false}) async {
-    if (_opening || !_form.currentState!.validate()) return;
-    final site = ArchiveSearch.origin(_host)!;
-    final url = ArchiveSearch.search(site, _query.text, spanish: _spanish);
+    final zLibrary = _source == Catalog.zLibrary;
+    if (_opening || (!zLibrary && !_form.currentState!.validate())) return;
+    final url = zLibrary
+        ? ArchiveSearch.zLibrary(_query.text, spanish: _spanish)
+        : ArchiveSearch.search(
+            ArchiveSearch.origin(_host)!,
+            _query.text,
+            spanish: _spanish,
+          );
     setState(() => _opening = true);
     try {
       if (!external) {
@@ -196,8 +202,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         _message('No se pudo abrir el navegador.');
         return;
       }
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_preference, site.host);
+      if (!zLibrary) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_preference, url.host);
+      }
     } catch (_) {
       _message('No se pudo abrir la búsqueda.');
     } finally {
@@ -238,6 +246,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     showSelectedIcon: false,
                     segments: const [
                       ButtonSegment(
+                        value: Catalog.zLibrary,
+                        label: Text('Z-Library'),
+                      ),
+                      ButtonSegment(
                         value: Catalog.anna,
                         label: Text('Anna’s Archive'),
                       ),
@@ -259,10 +271,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     onChanged: (_) => setState(_reset),
                     textInputAction: TextInputAction.search,
                     onFieldSubmitted: (_) =>
-                        _source == Catalog.anna ? _search() : _lookup(),
+                        _source == Catalog.gutenberg ? _lookup() : _search(),
                     decoration: InputDecoration(
                       counterText: '',
-                      labelText: _source == Catalog.anna
+                      labelText: _source != Catalog.gutenberg
                           ? 'Título, autor o ISBN'
                           : 'Título o autor',
                       prefixIcon: const Icon(Icons.search),
@@ -305,15 +317,30 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
+                  ],
+                  if (_source != Catalog.gutenberg) ...[
                     FilledButton.icon(
                       onPressed: _opening ? null : () => _search(),
                       icon: const Icon(Icons.search),
-                      label: const Text('Buscar en Rucio'),
+                      label: Text(
+                        _source == Catalog.zLibrary &&
+                                _query.text.trim().isEmpty
+                            ? 'Abrir Z-Library'
+                            : 'Buscar en Rucio',
+                      ),
                     ),
-                    TextButton(
-                      onPressed: _searching ? null : _lookup,
-                      child: const Text('Consultar servidor'),
-                    ),
+                    if (_source == Catalog.zLibrary)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          'La búsqueda se abre en z-library.gy dentro de Rucio. Si el sitio pide verificar el navegador o iniciar sesión, hazlo allí.',
+                        ),
+                      )
+                    else
+                      TextButton(
+                        onPressed: _searching ? null : _lookup,
+                        child: const Text('Consultar servidor'),
+                      ),
                   ] else
                     FilledButton.icon(
                       onPressed: _searching ? null : _lookup,
@@ -347,7 +374,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       ),
                     ),
                   ...?_hits?.map(_result),
-                  if (_source == Catalog.anna) ...[
+                  if (_source != Catalog.gutenberg) ...[
                     OutlinedButton.icon(
                       onPressed: _opening
                           ? null

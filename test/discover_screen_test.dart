@@ -24,6 +24,30 @@ class _Discovery implements DiscoveryService {
 }
 
 void main() {
+  test(
+    'Z-Library encodes the whole search as one segment with EPUB and Spanish filters',
+    () {
+      final uri = ArchiveSearch.zLibrary(
+        ' García / Márquez & #1? ',
+        spanish: true,
+      );
+      expect(uri.origin, 'https://z-library.gy');
+      expect(uri.pathSegments, ['s', 'García / Márquez & #1?', '']);
+      expect(uri.queryParameters, {
+        'extensions[]': 'EPUB',
+        'languages[]': 'spanish',
+      });
+      expect(
+        ArchiveSearch.zLibrary('Quijote', spanish: false).queryParameters,
+        {'extensions[]': 'EPUB'},
+      );
+      expect(
+        ArchiveSearch.zLibrary('  ', spanish: false).toString(),
+        'https://z-library.gy/',
+      );
+    },
+  );
+
   testWidgets(
     'A rejected archive search preserves the query for an explicit fallback',
     (tester) async {
@@ -35,6 +59,13 @@ void main() {
           child: const MaterialApp(home: DiscoverScreen()),
         ),
       );
+      await tester.pumpAndSettle();
+      expect(find.text('Abrir Z-Library'), findsOneWidget);
+      expect(find.text('Consultar servidor'), findsNothing);
+      await tester.enterText(find.byType(TextFormField).first, 'Quijote');
+      await tester.pumpAndSettle();
+      expect(find.text('Buscar en Rucio'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField).first, '');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Anna’s Archive'));
       await tester.pumpAndSettle();

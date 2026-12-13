@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-enum Catalog { anna, gutenberg }
+enum Catalog { anna, zLibrary, gutenberg }
 
 class ArchiveAccessDenied implements Exception {
   const ArchiveAccessDenied();
@@ -23,6 +23,9 @@ class DiscoveryService {
     String query,
     bool spanish,
   ) async {
+    if (source == Catalog.zLibrary) {
+      throw UnsupportedError('Z-Library se consulta en la vista integrada.');
+    }
     late final FunctionResponse response;
     try {
       response = await client.functions

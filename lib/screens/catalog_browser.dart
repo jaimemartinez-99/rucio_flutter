@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -32,6 +33,7 @@ class _CatalogBrowserState extends ConsumerState<CatalogBrowser> {
   bool _failed = false;
   bool _back = false;
   bool _busy = false;
+  String? _lastBook;
   double? _progress;
   CatalogDownload? _transfer;
   Timer? _timer;
@@ -245,7 +247,9 @@ class _CatalogBrowserState extends ConsumerState<CatalogBrowser> {
             );
       if (!mounted) return false;
       progress(null);
-      return books.uploadBytes(bytes, name, fromCatalog: true);
+      final id = await books.uploadBytes(bytes, name, fromCatalog: true);
+      if (mounted && id != null) setState(() => _lastBook = id);
+      return id != null;
     });
   }
 
@@ -374,12 +378,25 @@ class _CatalogBrowserState extends ConsumerState<CatalogBrowser> {
                   ],
                 ),
               ),
-              TextButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => _save(ref.read(booksProvider.notifier).uploadEpub),
-                icon: const Icon(Icons.library_add_outlined),
-                label: Text(_busy ? 'Importando…' : 'Importar EPUB'),
+              Wrap(
+                alignment: WrapAlignment.center,
+                children: [
+                  if (_lastBook != null && !_busy)
+                    FilledButton.icon(
+                      onPressed: () => context.go('/reader/$_lastBook'),
+                      icon: const Icon(Icons.menu_book_outlined),
+                      label: const Text('Leer ahora'),
+                    ),
+                  TextButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _save(
+                            ref.read(booksProvider.notifier).uploadEpub,
+                          ),
+                    icon: const Icon(Icons.library_add_outlined),
+                    label: Text(_busy ? 'Importando…' : 'Importar EPUB'),
+                  ),
+                ],
               ),
             ],
           ),

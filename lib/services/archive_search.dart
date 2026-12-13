@@ -1,4 +1,20 @@
 class ArchiveSearch {
+  static const zLibraryHost = 'z-library.gy';
+
+  static Uri zLibrary(String query, {required bool spanish}) {
+    final text = query.trim();
+    if (text.isEmpty) return Uri.https(zLibraryHost, '/');
+    return Uri(
+      scheme: 'https',
+      host: zLibraryHost,
+      pathSegments: ['s', text, ''],
+      queryParameters: {
+        'extensions[]': 'EPUB',
+        if (spanish) 'languages[]': 'spanish',
+      },
+    );
+  }
+
   static const hosts = [
     'annas-archive.gd',
     'annas-archive.gl',

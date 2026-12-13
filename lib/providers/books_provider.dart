@@ -100,13 +100,17 @@ class BooksNotifier extends StateNotifier<BooksState> {
       throw StateError('Could not read the selected EPUB file.');
     }
 
-    return uploadBytes(bytes, file.name);
+    return await uploadBytes(bytes, file.name) != null;
   }
 
-  Future<bool> uploadBytes(Uint8List bytes, String name, {bool fromCatalog = false}) async {
-    if (!mounted) return false;
+  Future<String?> uploadBytes(
+    Uint8List bytes,
+    String name, {
+    bool fromCatalog = false,
+  }) async {
+    if (!mounted) return null;
     final metadata = await compute(_parseEpubMetadata, bytes);
-    if (!mounted) return false;
+    if (!mounted) return null;
     if (fromCatalog && metadata['digest'] == null) {
       throw const FormatException('El archivo no es un EPUB válido.');
     }
@@ -115,7 +119,7 @@ class BooksNotifier extends StateNotifier<BooksState> {
     final coverBase64 = metadata['cover'];
 
     final userId = _userId;
-    if (userId == null) return false;
+    if (userId == null) return null;
 
     final fileName = fromCatalog ? "catalog-${metadata['digest']}.epub" : name;
     final storagePath = '$userId/$fileName';
@@ -136,9 +140,9 @@ class BooksNotifier extends StateNotifier<BooksState> {
       'file_size': bytes.length,
     };
 
-    await db.from('books').insert(dbRow);
+    final row = await db.from('books').insert(dbRow).select('id').single();
     if (mounted) await fetchBooks();
-    return true;
+    return row['id'] as String;
   }
 
   Future<void> removeEpub(Book book) async {
