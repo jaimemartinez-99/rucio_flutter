@@ -64,6 +64,45 @@ test('rapid turns are serialized with at most one pending direction', async () =
   assert.deepEqual(turns, ['next', 'prev']);
 });
 
+test('selection menu moves away from the lower lines and follows the dragged end', async t => {
+  const { context, callbacks, rendition } = open();
+  await context.displayPromise;
+  const dom = new JSDOM('<div id="selection-bar"></div><iframe></iframe>');
+  t.after(() => dom.window.close());
+  context.document = dom.window.document;
+  context.window.innerHeight = 720;
+  context.twoColumns = false;
+  const frame = context.document.querySelector('iframe');
+  frame.getBoundingClientRect = () => ({ top: 60 });
+  const bar = context.document.getElementById('selection-bar');
+  Object.defineProperty(bar, 'offsetHeight', { value: 164 });
+  const win = frame.contentWindow;
+  const doc = win.document;
+  doc.body.textContent = 'A selected phrase';
+  const text = doc.body.firstChild;
+  const contents = { window: win, document: doc };
+  rendition.getContents = () => [contents];
+  context.injectTouchHandlers(contents);
+  const selection = win.getSelection();
+  let rect = { top: 425, bottom: 450 };
+  win.Range.prototype.getBoundingClientRect = () => rect;
+  selection.setBaseAndExtent(text, 0, text, 4);
+  callbacks.selected('first', contents);
+  assert.ok(bar.classList.contains('at-top'));
+  rect = { top: 10, bottom: 40 };
+  doc.dispatchEvent(new win.Event('selectionchange'));
+  assert.ok(!bar.classList.contains('at-top'));
+  rect = { top: 10, bottom: 635 };
+  selection.setBaseAndExtent(text, 0, text, text.length);
+  doc.dispatchEvent(new win.Event('selectionchange'));
+  assert.ok(bar.classList.contains('at-top'));
+  selection.setBaseAndExtent(text, text.length, text, 0);
+  doc.dispatchEvent(new win.Event('selectionchange'));
+  assert.ok(!bar.classList.contains('at-top'));
+  context.dismissSelection();
+  assert.equal(bar.style.display, 'none');
+});
+
 test('touch selection in a single column stays on the visible page in both directions', async t => {
   const { context, rendition, events } = open();
   await context.displayPromise;
