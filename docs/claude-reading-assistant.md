@@ -20,11 +20,17 @@ El panel muestra cuánto texto se ha seleccionado y permite desplegar los pasaje
 
 La política de `system` exige basarse exclusivamente en los pasajes adjuntos para los hechos de la obra, sin recurrir al conocimiento previo para desvelar identidades o acontecimientos. También prohíbe confirmar teorías con información futura y anticipar la importancia de un personaje. El texto y la pregunta se delimitan y escapan como datos. Se piden citas con los identificadores de pasaje y se distingue la evidencia explícita de las interpretaciones. Estas medidas reducen el riesgo; no garantizan que el modelo nunca genere un spoiler ni que sus citas o interpretaciones sean correctas.
 
-El capítulo numérico de lectura se obtiene de los encabezados del documento en la posición comprobada, sin usar títulos de capítulos futuros del índice. El porcentaje se calcula desde el CFI cuando hay ubicaciones generadas, o desde la posición capturada del lector. El panel muestra capítulo, porcentaje y número de secciones disponibles para buscar. Los pasajes recuperados se adjuntan como `retrieved_read_passages`; son una selección discontinua y no todo el texto leído, salvo cuando el prefijo es pequeño y cabe completo.
+El capítulo numérico de lectura se obtiene de los encabezados del documento en la posición comprobada, sin usar títulos de capítulos futuros del índice. El porcentaje se calcula desde el CFI cuando hay ubicaciones generadas, o desde la posición capturada del lector. El panel muestra la posición disponible y el límite de lectura. Los pasajes recuperados se adjuntan como `retrieved_read_passages`; son una selección discontinua y no todo el texto leído, salvo cuando el prefijo es pequeño y cabe completo.
 
 Claude recibe la posición actual en `verified_reading_position`, separada de la procedencia de los pasajes. El CFI se conserva para recortar y guardar metadatos, pero no se pide al modelo que lo interprete. La política aclara que el inicio de la página actual es el final del prefijo permitido y que un pasaje temprano no determina dónde está leyendo el usuario. Si la recuperación no encuentra evidencia suficiente, el modelo debe decirlo sin afirmar que el lector no ha llegado a ese acontecimiento. Se exige conservar la secuencia de las escenas y no atribuir a un personaje diálogos que ocurrieron después de marcharse.
 
-Cada consulta es independiente. El historial se consulta explícitamente y no se envía al modelo. Puede incluir respuestas de consultas realizadas en posiciones posteriores; las respuestas nuevas guardan su límite de lectura.
+El panel conserva la última pregunta y respuesta de la conversación actual para interpretar repreguntas. Al cerrar el panel se descarta ese contexto. El historial se abre explícitamente y queda fuera de las consultas porque puede incluir respuestas de posiciones posteriores.
+
+## Contexto externo
+
+Claude puede explicar el contexto histórico, cultural o científico de un fragmento con sus conocimientos generales. Para contrastar un dato, activa **Buscar en la web** antes de enviar. La búsqueda se activa solo en el panel actual. Las instrucciones limitan las consultas a hechos externos y excluyen la trama, los personajes y los fragmentos literales. Las referencias web aparecen como [W1], [W2] y enlazan a las páginas citadas. Los pasajes del libro llevan identificadores como [F1].
+
+La estimación con web incluye hasta dos búsquedas de 0,01 USD cada una. Los tokens de los resultados se añaden al consumo de la respuesta. El desplegable **Detalles de la respuesta** muestra el coste y los pasajes recuperados. [Documentación de Anthropic](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)
 
 ## Consumo por pregunta
 
@@ -35,11 +41,11 @@ El panel ofrece dos modos y guarda la elección localmente:
 - **Económico**, seleccionado por defecto: `claude-haiku-5-5`, con razonamiento adaptativo a esfuerzo `medium` y hasta 4.096 tokens de salida total, incluidos razonamiento y respuesta. Se habilita razonamiento para que el modelo encuentre hechos relevantes en contextos largos; todos esos tokens se incluyen en el consumo y la estimación.
 - **Análisis profundo**: `claude-sonnet-5-5`, con hasta 2.048 tokens de salida y la configuración `between_tools`, compatible con Sonnet 5.5.
 
-Ambos usan la misma recuperación local y el mismo límite CFI. Haiku sigue siendo la opción económica por defecto. No se requieren nuevos servicios, claves ni cambios en Supabase. La búsqueda funciona en el dispositivo; el conteo y la generación necesitan internet y envían únicamente la pregunta, la selección, los metadatos y los pasajes elegidos a Anthropic.
+Ambos usan la misma recuperación local y el mismo límite CFI. Haiku sigue siendo la opción económica por defecto. No se requieren nuevos servicios, claves ni cambios en Supabase. La recuperación de pasajes funciona en el dispositivo. El conteo y la generación envían a Anthropic la pregunta, la selección, los metadatos, los pasajes elegidos y el último intercambio del panel si lo hay.
 
 Al escribir una pregunta, tras una pausa de 600 ms se usa el endpoint gratuito de conteo de tokens del modelo elegido. El panel muestra el presupuesto orientativo antes de habilitar el envío. La estimación asume el límite completo de salida y caché nueva de cinco minutos para toda la entrada cacheable; el coste real puede ser menor si la respuesta es más corta o se reutiliza caché. Los textos demasiado cortos para caché se estiman como entrada normal. El conteo es una estimación de Anthropic, no un límite garantizado de facturación.
 
-Cambiar la pregunta o el modelo invalida la estimación. Se cancelan los conteos obsoletos y se ignoran sus respuestas tardías. Si falla el conteo, se bloquea el envío y se permite reintentar. Al enviar se reutiliza la petición que se mostró en la estimación, sin repetir el conteo ni cambiar de modelo automáticamente. No hay una consulta de generación adicional para estimar el coste.
+Cambiar la pregunta, el modelo o la opción de búsqueda web invalida la estimación. Se cancelan los conteos obsoletos y se ignoran sus respuestas tardías. Si falla el conteo, se bloquea el envío y se permite reintentar. Al enviar se reutiliza la petición que se mostró en la estimación, sin repetir el conteo ni cambiar de modelo automáticamente. No hay una consulta de generación adicional para estimar el coste.
 
 Tarifas verificadas el 13 de octubre de 2026, en USD por millón de tokens:
 

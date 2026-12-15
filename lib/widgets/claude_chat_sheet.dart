@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../providers/claude_provider.dart';
 import '../models/claude_reading_context.dart';
@@ -45,6 +46,9 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
   CancelToken? _estimateCancel;
   int _estimateGeneration = 0;
   bool _isEstimating = false;
+  bool _searchWeb = false;
+  ({String question, String answer})? _previousTurn;
+  final _latest = GlobalKey();
 
   @override
   void initState() {
@@ -129,6 +133,8 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
             readingContext: readingContext,
             mode: ref.read(claudeModeProvider),
             cancelToken: cancel,
+            searchWeb: _searchWeb,
+            previousTurn: _previousTurn,
           );
       if (!mounted || generation != _estimateGeneration) return;
       setState(() => _preparedQuestion = prepared);
@@ -173,6 +179,7 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
         _isEstimating ||
         prepared == null ||
         prepared.question != question ||
+        prepared.webEnabled != _searchWeb ||
         prepared.mode != ref.read(claudeModeProvider) ||
         ref.read(claudeProvider(widget.bookId)).isLoading) {
       return;
@@ -191,8 +198,21 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
             preparedQuestion: prepared,
           );
       if (!mounted) return;
+      final last = ref.read(claudeProvider(widget.bookId)).messages.lastOrNull;
+      if (last != null && last.question == question) {
+        _previousTurn = (question: question, answer: last.answer);
+      }
       _questionController.clear();
-      _scrollToBottom();
+      FocusScope.of(context).unfocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _latest.currentContext;
+        if (target != null) {
+          Scrollable.ensureVisible(
+            target,
+            duration: const Duration(milliseconds: 220),
+          );
+        }
+      });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
@@ -200,7 +220,7 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      if (mounted && _scrollController.hasClients) {
         _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
           duration: const Duration(milliseconds: 300),
@@ -223,247 +243,267 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
     final mode = ref.watch(claudeModeProvider);
     ref.listen(claudeModeProvider, (_, _) => _scheduleEstimate());
 
-    return SingleChildScrollView(
-      controller: _scrollController,
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.viewInsetsOf(context).bottom + 12,
+    final prepared = _preparedQuestion;
+    final enabled =
+        !_isPreparingContext && _readingContext != null && !state.isLoading;
+    final theme = Theme.of(context);
+    final conversation = <Widget>[
+      const SizedBox(height: 12),
+      Container(
+        width: 40,
+        height: 4,
+        decoration: BoxDecoration(
+          color: const Color(0xFF7C748E),
+          borderRadius: BorderRadius.circular(2),
+        ),
       ),
-      child: Column(
-        children: [
-          const SizedBox(height: 12),
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: const Color(0xFF7C748E),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.auto_awesome_rounded,
-                  color: Color(0xFF10B981),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Ask Claude',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed:
-                      _isShowingHistory ||
-                          state.isLoading ||
-                          _isPreparingContext
-                      ? null
-                      : _showHistory,
-                  icon: const Icon(Icons.history_outlined, size: 18),
-                  label: const Text('Mostrar historial'),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: DropdownButtonFormField<ClaudeReadingMode>(
-              key: ValueKey(mode),
-              initialValue: mode,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Modo de respuesta'),
-              items: [
-                for (final option in ClaudeReadingMode.values)
-                  DropdownMenuItem(
-                    value: option,
-                    child: Text(
-                      '${option.label} · ${option.modelLabel}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: state.isLoading || _isPreparingContext
-                  ? null
-                  : (value) {
-                      if (value != null) unawaited(_selectMode(value));
-                    },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.shield_outlined,
-                  size: 18,
-                  color: Color(0xFF10B981),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    _isPreparingContext
-                        ? 'Preparando el texto leído…'
-                        : _readingContext == null
-                        ? 'No se ha podido preparar el contexto'
-                        : 'Texto leído disponible · ${_readingContext!.positionSummary}\n${widget.boundaryLabel}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-                if (!_isPreparingContext && _readingContext == null)
-                  TextButton(
-                    onPressed: _prepareContext,
-                    child: const Text('Reintentar'),
-                  ),
-              ],
-            ),
-          ),
-          if (widget.selectedText != null &&
-              widget.selectedText!.trim().isNotEmpty)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF252336),
-                borderRadius: BorderRadius.circular(12),
-              ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+        child: Row(
+          children: [
+            const Icon(Icons.auto_awesome_rounded, color: Color(0xFF10B981)),
+            const SizedBox(width: 10),
+            Expanded(
               child: Text(
-                'Using selected text: ${widget.selectedText!.trim()}',
-                maxLines: 3,
+                'Claude',
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: const Color(0xFFB7B0C6)),
+                style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _questionController,
-                    minLines: 1,
-                    maxLines: 3,
-                    textInputAction: TextInputAction.send,
-                    enabled:
-                        !_isPreparingContext &&
-                        _readingContext != null &&
-                        !state.isLoading,
-                    decoration: const InputDecoration(
-                      hintText: 'Ask Claude...',
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                    ),
-                    onSubmitted: (_) => _sendQuestion(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  onPressed:
-                      state.isLoading ||
-                          _isPreparingContext ||
-                          _readingContext == null ||
-                          _isEstimating ||
-                          _preparedQuestion == null
-                      ? null
-                      : _sendQuestion,
-                  icon: const Icon(Icons.send),
-                  tooltip: 'Send question',
-                ),
-              ],
+            TextButton.icon(
+              onPressed:
+                  _isShowingHistory || state.isLoading || _isPreparingContext
+                  ? null
+                  : _showHistory,
+              icon: const Icon(Icons.history_outlined, size: 18),
+              label: const Text('Historial'),
             ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        child: DropdownButtonFormField<ClaudeReadingMode>(
+          key: ValueKey(mode),
+          initialValue: mode,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            isDense: true,
+            border: OutlineInputBorder(),
           ),
-          if (_questionController.text.trim().isNotEmpty)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF252336),
-                borderRadius: BorderRadius.circular(8),
+          items: [
+            for (final option in ClaudeReadingMode.values)
+              DropdownMenuItem(
+                value: option,
+                child: Text(
+                  '${option.label} · ${option.modelLabel}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              child: _preparedQuestion == null
-                  ? Row(
-                      children: [
-                        if (_isEstimating)
-                          const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        if (_isEstimating) const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _isEstimating
-                                ? 'Buscando pasajes y calculando coste…'
-                                : 'Coste pendiente de calcular',
-                          ),
-                        ),
-                        if (!_isEstimating)
-                          TextButton(
-                            onPressed: _estimateQuestion,
-                            child: const Text('Calcular'),
-                          ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Presupuesto estimado: ${_preparedQuestion!.estimatedMaxUsd.toStringAsFixed(6).replaceAll('.', ',')} USD',
-                        ),
-                        Text(
-                          '${_preparedQuestion!.inputTokens} tokens de entrada · hasta ${mode.maxOutputTokens} de salida${mode == ClaudeReadingMode.economical ? ' (razonamiento y respuesta)' : ''}',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        Text(
-                          'Con caché nueva; reutilizarla puede reducir el coste.',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        if (_preparedQuestion!.retrieval != null)
-                          _RetrievedPassages(
-                            retrieval: _preparedQuestion!.retrieval!,
-                          ),
-                        if (_preparedQuestion!.usesLongContextPrice)
-                          Text(
-                            'Haiku aplica tarifa de contexto largo (>100.000 tokens).',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                      ],
-                    ),
+          ],
+          onChanged: state.isLoading || _isPreparingContext
+              ? null
+              : (value) {
+                  if (value != null) unawaited(_selectMode(value));
+                },
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.shield_outlined,
+              size: 18,
+              color: Color(0xFF10B981),
             ),
-          if (state.messages.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(20),
+            const SizedBox(width: 8),
+            Expanded(
               child: Text(
-                'Ask a question about this book.',
-                style: Theme.of(context).textTheme.bodyLarge,
+                _isPreparingContext
+                    ? 'Preparando el texto leído…'
+                    : _readingContext == null
+                    ? 'No se ha podido preparar el contexto'
+                    : '${_readingContext!.readingPosition}\n${widget.boundaryLabel}',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
-          for (final message in state.messages)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: _MessageBubble(message: message),
+            if (!_isPreparingContext && _readingContext == null)
+              TextButton(
+                onPressed: _prepareContext,
+                child: const Text('Reintentar'),
+              ),
+          ],
+        ),
+      ),
+      if (widget.selectedText != null && widget.selectedText!.trim().isNotEmpty)
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFF252336),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            '«${widget.selectedText!.trim()}»',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: const Color(0xFFB7B0C6)),
+          ),
+        ),
+
+      if (state.messages.isEmpty &&
+          enabled &&
+          widget.selectedText != null &&
+          _questionController.text.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (final prompt in [
+                '¿Es real?',
+                'Dame contexto histórico',
+                'Explícame este pasaje',
+              ])
+                ActionChip(
+                  label: Text(prompt),
+                  onPressed: () => _questionController.text = prompt,
+                ),
+            ],
+          ),
+        ),
+      for (final message in state.messages)
+        Padding(
+          key: identical(message, state.messages.last) ? _latest : null,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: _MessageBubble(message: message),
+        ),
+      if (state.isLoading || _isPreparingContext)
+        const LinearProgressIndicator(),
+      if (_error != null || state.error != null)
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            _error ?? state.error!,
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ),
+      if (prepared?.retrieval != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: _RetrievedPassages(retrieval: prepared!.retrieval!),
+        ),
+    ];
+    final composer = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                avatar: const Icon(Icons.public, size: 18),
+                label: const Text('Buscar en la web'),
+                selected: _searchWeb,
+                showCheckmark: false,
+                selectedColor: const Color(0xFF12654F),
+                onSelected: enabled
+                    ? (value) {
+                        _searchWeb = value;
+                        _scheduleEstimate();
+                      }
+                    : null,
+              ),
+              if (_isEstimating)
+                const SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else if (prepared == null &&
+                  _questionController.text.trim().isNotEmpty &&
+                  enabled)
+                TextButton(
+                  onPressed: _estimateQuestion,
+                  child: const Text('Calcular'),
+                ),
+            ],
+          ),
+          if (_searchWeb)
+            Text(
+              'Hasta 2 búsquedas de 0,01 USD cada una.',
+              style: theme.textTheme.bodySmall,
             ),
-          if (state.isLoading || _isPreparingContext)
-            const LinearProgressIndicator(),
-          if (_error != null || state.error != null)
+          if (prepared != null)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.only(bottom: 6),
               child: Text(
-                _error ?? state.error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                'Presupuesto estimado: ${prepared.estimatedMaxUsd.toStringAsFixed(6).replaceAll('.', ',')} USD${_searchWeb ? ' + tokens de resultados' : ''}',
+                style: theme.textTheme.bodySmall,
               ),
             ),
+          const SizedBox(height: 4),
+          TextField(
+            controller: _questionController,
+            minLines: 1,
+            maxLines: 3,
+            textInputAction: TextInputAction.send,
+            enabled: enabled,
+            decoration: InputDecoration(
+              hintText: 'Escribe tu pregunta…',
+              filled: true,
+              fillColor: const Color(0xFF252336),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(20),
+                borderSide: BorderSide.none,
+              ),
+              suffixIcon: IconButton(
+                onPressed: enabled && prepared != null && !_isEstimating
+                    ? _sendQuestion
+                    : null,
+                color: const Color(0xFF10B981),
+                icon: const Icon(Icons.send_rounded),
+                tooltip: 'Enviar pregunta',
+              ),
+            ),
+            onSubmitted: (_) => _sendQuestion(),
+          ),
         ],
+      ),
+    );
+    return SafeArea(
+      top: false,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final thread = SingleChildScrollView(
+            controller: _scrollController,
+            child: Column(children: conversation),
+          );
+          return Column(
+            children: [
+              Expanded(child: thread),
+              const Divider(height: 1),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: constraints.maxHeight * 0.65,
+                ),
+                child: SingleChildScrollView(
+                  primary: false,
+                  reverse: true,
+                  child: composer,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -481,23 +521,27 @@ class _MessageBubble extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primary.withAlpha(40),
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(12),
-                topRight: Radius.circular(12),
-                bottomRight: Radius.circular(12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary.withAlpha(40),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(12),
+                  topRight: Radius.circular(12),
+                  bottomRight: Radius.circular(12),
+                ),
               ),
+              child: Text(message.question),
             ),
-            child: Text(message.question),
           ),
           const SizedBox(height: 8),
           MarkdownBody(
             data: message.answer,
+            selectable: true,
             styleSheet: MarkdownStyleSheet(
-              p: Theme.of(context).textTheme.bodyMedium,
+              p: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.45),
             ),
           ),
           if (message.warning != null)
@@ -509,19 +553,57 @@ class _MessageBubble extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 8),
-          ClaudeUsageSummary(usage: message.usage, model: message.model),
-          if (message.retrieval != null)
-            _RetrievedPassages(retrieval: message.retrieval!)
-          else if (message.sources.isNotEmpty)
-            Text(
-              'Fuentes: ${message.sources.join(' · ')}',
+          for (final (index, source) in message.webSources.indexed)
+            TextButton.icon(
+              style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: Text(
+                '[W${index + 1}] ${source.title} · ${source.url.host}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onPressed: () async {
+                try {
+                  if (await launchUrl(
+                    source.url,
+                    mode: LaunchMode.externalApplication,
+                  )) {
+                    return;
+                  }
+                } catch (_) {}
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('No se pudo abrir la fuente.'),
+                    ),
+                  );
+                }
+              },
+            ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(
+              'Detalles de la respuesta',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-          if (message.boundaryLabel != null)
-            Text(
-              message.boundaryLabel!,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClaudeUsageSummary(usage: message.usage, model: message.model),
+              if (message.retrieval != null)
+                _RetrievedPassages(retrieval: message.retrieval!)
+              else if (message.sources.isNotEmpty)
+                Text(
+                  'Fuentes: ${message.sources.join(' · ')}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              if (message.boundaryLabel != null)
+                Text(
+                  message.boundaryLabel!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+            ],
+          ),
         ],
       ),
     );

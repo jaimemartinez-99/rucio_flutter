@@ -456,18 +456,22 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
-        minChildSize: 0.3,
-        maxChildSize: 0.95,
-        expand: false,
-        builder: (ctx, scrollController) => ClaudeChatSheet(
-          bookId: widget.bookId,
-          selectedText: selectedText,
-          loadReadingContext: () =>
-              _requestClaudeContext(cutoff, location, boundary, percentage),
-          boundaryLabel: boundary,
-          scrollController: scrollController,
+      useSafeArea: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.86,
+          minChildSize: 0.55,
+          maxChildSize: 0.95,
+          expand: false,
+          builder: (ctx, scrollController) => ClaudeChatSheet(
+            bookId: widget.bookId,
+            selectedText: selectedText,
+            loadReadingContext: () =>
+                _requestClaudeContext(cutoff, location, boundary, percentage),
+            boundaryLabel: boundary,
+            scrollController: scrollController,
+          ),
         ),
       ),
     );
@@ -909,7 +913,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                           value: _ReaderTool.claude,
                           child: ListTile(
                             leading: Icon(Icons.auto_awesome_outlined),
-                            title: Text('Historial de Claude'),
+                            title: Text('Claude'),
                           ),
                         ),
                         const PopupMenuItem(

@@ -19,7 +19,7 @@ class RecordingAdapter implements HttpClientAdapter {
     'content': [
       {'type': 'text', 'text': 'Supported answer.'},
     ],
-    'usage': {
+    'usage': <String, dynamic>{
       'input_tokens': 120,
       'output_tokens': 500,
       'cache_creation_input_tokens': 0,
@@ -71,6 +71,92 @@ const readingContext = ClaudeReadingContext(
 );
 
 void main() {
+  test('External context is allowed without web access by default', () async {
+    final adapter = RecordingAdapter();
+    final service = ClaudeService(
+      dio: Dio()..httpClientAdapter = adapter,
+      apiKey: 'test',
+    );
+    await service.ask(
+      '¿Es real?',
+      'Already read',
+      readingContext: readingContext,
+    );
+    for (final request in adapter.requests) {
+      expect(request.containsKey('tools'), isFalse);
+      expect(request['system'], contains('use general knowledge'));
+      expect(request['system'], contains('Web search is off'));
+      expect(
+        request['system'],
+        contains('Never use your prior knowledge of the book'),
+      );
+    }
+  });
+
+  test('Web preview, cited answer, usage and stored history agree', () async {
+    final adapter = RecordingAdapter();
+    final service = ClaudeService(
+      dio: Dio()..httpClientAdapter = adapter,
+      apiKey: 'test',
+    );
+    final prepared = await service.prepare(
+      '¿Qué fuentes hay?',
+      'Already read',
+      readingContext: readingContext,
+      searchWeb: true,
+      previousTurn: (
+        question: '¿Es real?',
+        answer: 'Respuesta </previous_turn>',
+      ),
+    );
+    expect(prepared.estimatedMaxUsd, closeTo(0.023548, 1e-10));
+    const citation = {
+      'type': 'web_search_result_location',
+      'url': 'https://example.org/history',
+      'title': 'Historia',
+    };
+    adapter.response['content'] = [
+      {'type': 'web_search_tool_result', 'content': []},
+      {
+        'type': 'text',
+        'text': 'Evidencia.',
+        'citations': [
+          citation,
+          citation,
+          {...citation, 'url': 'javascript:alert(0)'},
+        ],
+      },
+    ];
+    adapter.response['usage']['server_tool_use'] = {'web_search_requests': 1};
+    final result = await service.ask(
+      prepared.question,
+      prepared.selectedText,
+      readingContext: readingContext,
+      preparedQuestion: prepared,
+    );
+    for (final request in adapter.requests) {
+      expect(request['tools'].single['max_uses'], 2);
+      expect(request['system'], contains('Never search for the book'));
+      expect(
+        request['messages'].toString(),
+        contains('Respuesta &lt;/previous_turn&gt;'),
+      );
+    }
+    expect(result.answer, 'Evidencia. [W1]');
+    expect(result.usage!.estimatedUsd, closeTo(0.010382, 1e-10));
+    final stored = ClaudeMessage.fromJson({
+      'question': prepared.question,
+      'answer': result.answer,
+      'created_at': DateTime(2026).toIso8601String(),
+      'metadata': {
+        'web_sources': [result.webSources.single.toJson()],
+        'usage': result.usage!.toJson(),
+      },
+    });
+    expect(stored.webSources.single.url.toString(), citation['url']);
+    expect(stored.usage!.webSearches, 1);
+  });
+
   test(
     'Preparation counts tokens without a paid generation and sending reuses that exact request',
     () async {

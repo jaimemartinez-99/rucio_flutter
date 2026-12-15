@@ -19,7 +19,7 @@
   <div id="selection-bar">
     <button onclick="highlightSelection()">Highlight</button>
     <button class="accent" onclick="addNoteSelection()">Añadir nota</button>
-    <button onclick="askClaudeSelection()">Ask Claude</button>
+    <button onclick="askClaudeSelection()">Claude</button>
     <button onclick="translateSelection()">Traducir</button>
     <button onclick="saveToVocablingoSelection()">Vocablingo</button>
     <button class="selection-close" onclick="dismissSelection()">Cerrar</button>
@@ -42,6 +42,8 @@
     var pendingTurn = null;
     var searchGeneration = 0;
     var footnotes;
+    var selectionPage = null;
+    var twoColumns = !!startup.twoColumns;
 
     function postToFlutter(channel, message) {
       if (window.chrome && window.chrome.webview) {
@@ -108,6 +110,7 @@
 
       function reportLocation(loc) {
         if (!loc || !loc.start) return;
+        if (selectionPage && selectionPage.active) return;
         var cfi = loc.start.cfi;
         var pct = locationsReady ? book.locations.percentageFromCfi(cfi) : null;
         postToFlutter('Relocated', JSON.stringify({ cfi: cfi, href: loc.start.href || '', percentage: pct == null ? null : Math.round(pct * 10000) / 100 }));
@@ -116,6 +119,12 @@
 
       rendition.on("selected", function(cfiRange, contents) {
         var selection = contents.window.getSelection();
+        if (!selection || !selection.rangeCount || selection.isCollapsed) return;
+        if (selectionPage && selectionPage.contents === contents) {
+          keepSelectionOnPage();
+          if (selection.isCollapsed) return;
+          cfiRange = contents.cfiFromRange(selection.getRangeAt(0));
+        }
         var text = selection.toString();
         if (!text) return;
         var range = selection.getRangeAt(0);
@@ -143,6 +152,8 @@
 
     function turnPage(direction) {
       if (!readerReady) return;
+      if (selectionPage && selectionPage.active) return;
+      selectionPage = null;
       if (pageTurnInProgress) {
         pendingTurn = direction;
         return;
@@ -162,6 +173,7 @@
     function goToCfi(cfi) { return goTo(cfi); }
     function goTo(target) {
       if (!rendition || !target) return Promise.resolve();
+      if (selectionPage) dismissSelection();
       return rendition.display(target).catch(function(err) {
         postToFlutter('ReaderError', 'Unable to open chapter: ' + (err.message || err));
       });
@@ -204,6 +216,8 @@
     }
     function setPageLayout(layout) {
       if (!rendition) return;
+      if (selectionPage) dismissSelection();
+      twoColumns = layout === 'two';
       var location = rendition.currentLocation ? rendition.currentLocation() : null;
       var cfi = location && location.start ? location.start.cfi : null;
       rendition.spread(layout === 'two' ? 'always' : 'none');
@@ -233,6 +247,65 @@
       el.textContent = readerCss;
       contents.expand();
     }
+    function rememberSelectionPage(contents) {
+      if (twoColumns || (selectionPage && selectionPage.active)) return;
+      var container = rendition.manager.container;
+      var location = rendition.currentLocation();
+      if (!container || !location || !location.start || !location.end) return;
+      selectionPage = {
+        contents: contents, container: container, left: container.scrollLeft,
+        start: location.start.cfi, end: location.end.cfi, active: false
+      };
+    }
+
+    function restoreSelectionScroll() {
+      var page = selectionPage;
+      if (!page || !page.active) return;
+      if (page.container.scrollLeft !== page.left) page.container.scrollLeft = page.left;
+      var doc = page.contents.document;
+      if (doc.scrollingElement && doc.scrollingElement.scrollLeft) doc.scrollingElement.scrollLeft = 0;
+      if (doc.body.scrollLeft) doc.body.scrollLeft = 0;
+    }
+
+    function keepSelectionOnPage() {
+      var page = selectionPage;
+      if (!page) return;
+      var contents = page.contents;
+      var selection = contents.window.getSelection();
+      if (!selection.rangeCount || selection.isCollapsed) return;
+      page.active = true;
+      restoreSelectionScroll();
+      var range = selection.getRangeAt(0);
+      var rect = range.getBoundingClientRect();
+      var frame = contents.window.frameElement.getBoundingClientRect();
+      var viewport = page.container.getBoundingClientRect();
+      if (frame.left + rect.left >= viewport.left - 1 &&
+          frame.left + rect.right <= viewport.right + 1) return;
+      var start = contents.range(page.start);
+      var end = contents.range(page.end);
+      if (!start || !end) return;
+      var clipped = range.cloneRange();
+      if (range.compareBoundaryPoints(Range.START_TO_START, start) < 0) {
+        clipped.setStart(start.startContainer, start.startOffset);
+      }
+      if (range.compareBoundaryPoints(Range.END_TO_END, end) > 0) {
+        clipped.setEnd(end.endContainer, end.endOffset);
+      }
+      if (clipped.collapsed) {
+        dismissSelection();
+      } else if (clipped.compareBoundaryPoints(Range.START_TO_START, range) ||
+                 clipped.compareBoundaryPoints(Range.END_TO_END, range)) {
+        var backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+        if (backwards) {
+          selection.setBaseAndExtent(clipped.endContainer, clipped.endOffset, clipped.startContainer, clipped.startOffset);
+        } else {
+          selection.setBaseAndExtent(clipped.startContainer, clipped.startOffset, clipped.endContainer, clipped.endOffset);
+        }
+      }
+    }
+
+    document.addEventListener('scroll', restoreSelectionScroll, true);
+
     function injectTouchHandlers(contents) {
       var doc = contents.document;
       if (doc._rucioTouch) return;
@@ -240,6 +313,17 @@
       var win = contents.window;
       var startX, startY, startT, isPinching = false;
       var ignoreClickUntil = 0;
+      var selecting = false;
+
+      doc.addEventListener('scroll', restoreSelectionScroll, true);
+      doc.addEventListener('selectionchange', function() {
+        if (!selectionPage || selectionPage.contents !== contents) return;
+        if (hasSelection()) {
+          keepSelectionOnPage();
+        } else if (selectionPage.active) {
+          dismissSelection();
+        }
+      });
 
       function hasSelection() {
         return win.getSelection && win.getSelection().toString().trim().length > 0;
@@ -264,6 +348,8 @@
       doc.addEventListener('touchstart', function(e) {
         isPinching = e.touches.length > 1;
         if (isPinching) return;
+        selecting = hasSelection();
+        if (!selecting) rememberSelectionPage(contents);
         startX = e.touches[0].clientX;
         startY = e.touches[0].clientY;
         startT = Date.now();
@@ -272,6 +358,7 @@
         if (e.touches.length > 1) isPinching = true;
       }, { passive: true });
       doc.addEventListener('touchend', function(e) {
+        ignoreClickUntil = Date.now() + 500;
         if (isPinching) {
           isPinching = false;
           return;
@@ -279,9 +366,8 @@
         var dx = Math.abs(e.changedTouches[0].clientX - startX);
         var dy = Math.abs(e.changedTouches[0].clientY - startY);
         var dt = Date.now() - startT;
-        if (dt > 300 || dx > 10 || dy > 10) return;
+        if (selecting || dt > 300 || dx > 10 || dy > 10) return;
         if (e.target.closest && e.target.closest('a[href]')) return;
-        ignoreClickUntil = Date.now() + 500;
         handlePageTap(startX);
       }, { passive: true });
       doc.addEventListener('click', function(e) {
@@ -403,6 +489,14 @@
       }
     }
     function sendSelectionAction(action) {
+      if (selectionPage && selectionPage.active) {
+        var contents = selectionPage.contents;
+        keepSelectionOnPage();
+        var selection = contents.window.getSelection();
+        if (!selection || !selection.rangeCount || selection.isCollapsed) return;
+        window._selectedCfiRange = contents.cfiFromRange(selection.getRangeAt(0));
+        window._selectedText = selection.toString();
+      }
       var payload = {
         action: action,
         cfiRange: window._selectedCfiRange,
@@ -430,6 +524,7 @@
     function translateSelection() { sendSelectionAction('translate'); }
     function saveToVocablingoSelection() { sendSelectionAction('vocablingo'); }
     function dismissSelection() {
+      selectionPage = null;
       document.getElementById('selection-bar').style.display = 'none';
       if (rendition) {
         try {

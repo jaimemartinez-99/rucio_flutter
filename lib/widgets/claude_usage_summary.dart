@@ -36,6 +36,8 @@ class ClaudeUsageSummary extends StatelessWidget {
             children: [
               Text('Entrada: ${usage.totalInputTokens}', style: style),
               Text('Salida: ${usage.outputTokens}', style: style),
+              if (usage.webSearches > 0)
+                Text('Búsquedas web: ${usage.webSearches}', style: style),
               if (usage.cacheWrite5mTokens + usage.cacheWrite1hTokens > 0)
                 Text(
                   'Escritura de caché: ${usage.cacheWrite5mTokens + usage.cacheWrite1hTokens}',

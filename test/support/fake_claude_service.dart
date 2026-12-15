@@ -9,6 +9,7 @@ import 'package:rucio_flutter/services/claude_service.dart';
 class FakeClaudeService extends ClaudeService {
   final modes = <ClaudeReadingMode>[];
   final questions = <String>[];
+  final previousTurns = <({String question, String answer})?>[];
   int inputTokens = 12000;
   bool failPreparation = false;
   Completer<void>? firstPreparation;
@@ -21,7 +22,10 @@ class FakeClaudeService extends ClaudeService {
     required ClaudeReadingContext readingContext,
     ClaudeReadingMode mode = ClaudeReadingMode.economical,
     CancelToken? cancelToken,
+    bool searchWeb = false,
+    ({String question, String answer})? previousTurn,
   }) async {
+    previousTurns.add(previousTurn);
     modes.add(mode);
     questions.add(question);
     if (modes.length == 1 && firstPreparation != null) {
@@ -36,7 +40,7 @@ class FakeClaudeService extends ClaudeService {
       readingContext: readingContext,
       mode: mode,
       inputTokens: inputTokens,
-      request: {},
+      request: {if (searchWeb) 'tools': []},
       retrieval: retrieval,
     );
   }

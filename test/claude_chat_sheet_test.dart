@@ -143,7 +143,9 @@ void main() {
         find.text('Catherine explica su decisión y Heathcliff se va.'),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Send question'));
+      await tester.tap(find.byTooltip('Enviar pregunta'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Detalles de la respuesta'));
       await tester.pumpAndSettle();
       expect(find.text('Búsqueda local · 1 pasaje'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -171,7 +173,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('0,003548 USD'), findsOneWidget);
       expect(service.modes.single, ClaudeReadingMode.economical);
-      await tester.tap(find.byTooltip('Send question'));
+      await tester.tap(find.byTooltip('Enviar pregunta'));
       await tester.pumpAndSettle();
       expect(notifier.modes.single, ClaudeReadingMode.economical);
       expect(notifier.previews.single!.question, 'Explain this');
@@ -200,7 +202,7 @@ void main() {
             .widget<IconButton>(
               find.byWidgetPredicate(
                 (widget) =>
-                    widget is IconButton && widget.tooltip == 'Send question',
+                    widget is IconButton && widget.tooltip == 'Enviar pregunta',
               ),
             )
             .onPressed,
@@ -209,11 +211,45 @@ void main() {
       await tester.pump(const Duration(milliseconds: 650));
       await tester.pumpAndSettle();
       expect(find.textContaining('0,050480 USD'), findsOneWidget);
-      await tester.tap(find.byTooltip('Send question'));
+      await tester.tap(find.byTooltip('Enviar pregunta'));
       await tester.pumpAndSettle();
       expect(notifier.modes.single, ClaudeReadingMode.deep);
       final preferences = await SharedPreferences.getInstance();
       expect(preferences.getString(ClaudeModeNotifier.preferencesKey), 'deep');
+    },
+  );
+
+  testWidgets(
+    'Web opt-in renews the estimate and carries only the current chat turn',
+    (tester) async {
+      final service = FakeClaudeService();
+      final notifier = await openSheet(
+        tester,
+        () async => contextFixture,
+        service: service,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '¿Es real?');
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Enviar pregunta'));
+      await tester.pumpAndSettle();
+      expect(notifier.previews.single!.webEnabled, isFalse);
+      await tester.enterText(find.byType(TextField), '¿Qué fuentes hay?');
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Buscar en la web'));
+      await tester.pump();
+      expect(find.textContaining('Presupuesto estimado:'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('0,023548 USD'), findsOneWidget);
+      await tester.tap(find.byTooltip('Enviar pregunta'));
+      await tester.pumpAndSettle();
+      expect(notifier.previews.last!.webEnabled, isTrue);
+      expect(service.previousTurns.first, isNull);
+      expect(service.previousTurns.last?.question, '¿Es real?');
+      expect(service.previousTurns.last?.answer, 'A supported explanation.');
     },
   );
 
@@ -252,7 +288,7 @@ void main() {
           .widget<IconButton>(
             find.byWidgetPredicate(
               (widget) =>
-                  widget is IconButton && widget.tooltip == 'Send question',
+                  widget is IconButton && widget.tooltip == 'Enviar pregunta',
             ),
           )
           .onPressed,
@@ -281,7 +317,7 @@ void main() {
     await tester.pumpAndSettle();
     service.firstPreparation!.complete();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Send question'));
+    await tester.tap(find.byTooltip('Enviar pregunta'));
     await tester.pumpAndSettle();
     expect(notifier.questions.single, 'New question');
     expect(notifier.previews.single!.question, 'New question');
@@ -314,9 +350,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 650));
       await tester.pumpAndSettle();
       expect(find.textContaining('Presupuesto estimado:'), findsOneWidget);
-      await tester.tap(find.byTooltip('Send question'));
+      await tester.tap(find.byTooltip('Enviar pregunta'));
       await tester.pumpAndSettle();
       expect(notifier.calls.single, same(contextFixture));
+      await tester.tap(find.text('Detalles de la respuesta'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('1300 tokens'), findsOneWidget);
       expect(find.textContaining('0,002400 USD'), findsOneWidget);
       expect(find.text('Entrada: 1100'), findsOneWidget);
@@ -342,7 +380,7 @@ void main() {
     await tester.tap(find.text('Reintentar'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(find.byType(TextField)).enabled, true);
-    expect(find.textContaining('Texto leído disponible'), findsOneWidget);
+    expect(find.textContaining('Chapter one'), findsOneWidget);
   });
 
   testWidgets('Keyboard submission cannot duplicate a pending paid question', (
@@ -382,7 +420,9 @@ void main() {
   ) async {
     await openSheet(tester, () async => contextFixture);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Mostrar historial'));
+    await tester.tap(find.text('Historial'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Detalles de la respuesta'));
     await tester.pumpAndSettle();
     expect(find.text('Consumo no registrado'), findsOneWidget);
     expect(find.textContaining('0,000000 USD'), findsNothing);

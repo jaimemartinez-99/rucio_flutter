@@ -20,6 +20,7 @@ class ClaudeMessage {
   final String? warning;
   final ClaudeRetrieval? retrieval;
   final List<String> sources;
+  final List<ClaudeWebSource> webSources;
 
   const ClaudeMessage({
     required this.question,
@@ -33,6 +34,7 @@ class ClaudeMessage {
     this.warning,
     this.retrieval,
     this.sources = const [],
+    this.webSources = const [],
   });
 
   factory ClaudeMessage.fromJson(Map<String, dynamic> json) {
@@ -41,6 +43,7 @@ class ClaudeMessage {
         : const {};
     final retrieval = metadata['retrieval'];
     final passages = retrieval is Map ? retrieval['passages'] : null;
+    final webSources = metadata['web_sources'];
     return ClaudeMessage(
       question: json['question'] as String,
       answer: json['answer'] as String,
@@ -51,6 +54,12 @@ class ClaudeMessage {
       cutoffCfi: metadata['cutoff_cfi'] as String?,
       boundaryLabel: metadata['boundary_label'] as String?,
       warning: metadata['warning'] as String?,
+      webSources: webSources is List
+          ? webSources
+                .map(ClaudeWebSource.parse)
+                .whereType<ClaudeWebSource>()
+                .toList()
+          : const [],
       sources: [
         if (passages is List)
           for (final passage in passages)
@@ -176,6 +185,7 @@ class ClaudeNotifier extends StateNotifier<ClaudeState> {
         cutoffCfi: readingContext.cutoffCfi,
         boundaryLabel: readingContext.boundaryLabel,
         warning: response.warning,
+        webSources: response.webSources,
         retrieval: response.retrieval,
       );
 
@@ -205,6 +215,9 @@ class ClaudeNotifier extends StateNotifier<ClaudeState> {
             ...readingContext.metadata,
             'usage': response.usage?.toJson(),
             'warning': response.warning,
+            'web_sources': response.webSources
+                .map((source) => source.toJson())
+                .toList(),
             'reading_mode': mode.name,
             'estimated_input_tokens': preparedQuestion?.inputTokens,
             'estimated_max_usd': preparedQuestion?.estimatedMaxUsd,

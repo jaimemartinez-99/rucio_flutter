@@ -58,6 +58,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       text: ref.read(booksProvider).searchQuery,
     );
     Future.microtask(() {
+      if (!mounted || _initialFetchDone) return;
       final user = ref.read(authProvider).user;
       if (user != null) {
         _initialFetchDone = true;
@@ -209,6 +210,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         title: const _RucioWordmark(),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(68),
@@ -275,7 +279,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ],
       ),
-      body: state.isLoading && state.books.isEmpty
+      body: (!_initialFetchDone || state.isLoading) && state.books.isEmpty
           ? const RucioLoading()
           : filtered.isEmpty
           ? Center(
@@ -292,7 +296,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   const SizedBox(height: 16),
                   Text(
                     state.books.isEmpty
-                        ? 'No books yet. Tap + to upload.'
+                        ? 'Tu biblioteca está vacía. Pulsa + para subir un EPUB.'
                         : 'No hay libros que coincidan con tu búsqueda.',
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),

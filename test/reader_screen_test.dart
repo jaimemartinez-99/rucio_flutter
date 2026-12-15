@@ -252,7 +252,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 650));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Send question'));
+      await tester.tap(find.byTooltip('Enviar pregunta'));
       await tester.pumpAndSettle();
       final container = ProviderScope.containerOf(
         tester.element(find.byType(ReaderScreen)),
@@ -290,7 +290,7 @@ void main() {
     view.scripts.clear();
     await tester.tap(find.byTooltip('Herramientas de lectura'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Historial de Claude'));
+    await tester.tap(find.text('Claude'));
     await tester.pumpAndSettle();
     expect(
       view.scripts.single,
