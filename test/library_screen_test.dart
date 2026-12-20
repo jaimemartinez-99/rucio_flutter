@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:rucio_flutter/models/book.dart';
 import 'package:rucio_flutter/models/epub_metadata.dart';
 import 'package:rucio_flutter/providers/auth_provider.dart';
@@ -91,6 +92,68 @@ void main() {
   Future<void> closeSettings(WidgetTester tester) async {
     await tester.tap(find.byTooltip('Cerrar ajustes'));
     await tester.pumpAndSettle();
+  }
+
+  for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+    testWidgets(
+      'Double tap toggles layouts and a single tap opens a book with $kind',
+      (tester) async {
+        final auth = _Auth()..ready();
+        late _Books books;
+        final router = GoRouter(
+          routes: [
+            GoRoute(path: '/', builder: (_, _) => const LibraryScreen()),
+            GoRoute(
+              path: '/reader/:id',
+              builder: (_, state) =>
+                  Text('Lector ${state.pathParameters['id']}'),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authProvider.overrideWith((ref) => auth),
+              booksProvider.overrideWith((ref) => books = _Books(ref)),
+              bookProgressesProvider.overrideWith((ref) async => {}),
+            ],
+            child: MaterialApp.router(routerConfig: router),
+          ),
+        );
+        await tester.pump();
+        books.loaded(2);
+        await tester.pumpAndSettle();
+        final book = find.byKey(const ValueKey('0'));
+        final prefs = await SharedPreferences.getInstance();
+
+        Future<void> doubleTap(Offset point) async {
+          await tester.tapAt(point, kind: kind);
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.tapAt(point, kind: kind);
+          await tester.pump(kDoubleTapTimeout);
+          await tester.pumpAndSettle();
+          expect(find.text('Lector 0'), findsNothing);
+        }
+
+        await doubleTap(tester.getCenter(book));
+        expect(find.byType(Bookshelf), findsOneWidget);
+        expect(prefs.getBool('library.shelves'), isTrue);
+        await doubleTap(tester.getCenter(book));
+        expect(find.byType(GridView), findsOneWidget);
+        expect(prefs.getBool('library.shelves'), isFalse);
+        await doubleTap(const Offset(720, 210));
+        expect(find.byType(Bookshelf), findsOneWidget);
+        if (kind == PointerDeviceKind.touch) {
+          await doubleTap(const Offset(720, 210));
+          expect(find.byType(GridView), findsOneWidget);
+        }
+        await tester.tapAt(tester.getCenter(book), kind: kind);
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpAndSettle();
+        expect(find.text('Lector 0'), findsOneWidget);
+      },
+    );
   }
 
   testWidgets(

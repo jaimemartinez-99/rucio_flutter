@@ -90,6 +90,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ref.read(booksProvider.notifier).searchBooks(query);
   }
 
+  Widget _libraryGestures({required Widget child}) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onDoubleTap: () {
+        final shelves = ref.read(libraryOptionsProvider).shelves;
+        ref.read(libraryOptionsProvider.notifier).update(shelves: !shelves);
+      },
+      child: RefreshIndicator(onRefresh: _onRefresh, child: child),
+    );
+  }
+
   Future<void> _manageBook(Book book) async {
     final action = await showModalBottomSheet<_BookAction>(
       context: context,
@@ -360,8 +372,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         ),
                       ),
                     Expanded(
-                      child: RefreshIndicator(
-                        onRefresh: _onRefresh,
+                      child: _libraryGestures(
                         child: options.shelves
                             ? Bookshelf(
                                 books: filtered,
