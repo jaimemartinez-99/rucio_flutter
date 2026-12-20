@@ -1,7 +1,12 @@
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('rucio-updates', 'rucio-updates', false, 52428800,
-        array['application/vnd.android.package-archive', 'application/json'])
+        array['application/vnd.android.package-archive', 'application/json', 'application/zip'])
 on conflict (id) do nothing;
+
+update storage.buckets
+set allowed_mime_types = array_append(allowed_mime_types, 'application/zip')
+where id = 'rucio-updates' and not public
+  and not ('application/zip' = any(allowed_mime_types));
 
 do $$
 begin

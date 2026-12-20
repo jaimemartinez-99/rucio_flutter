@@ -1,8 +1,15 @@
-class AndroidInstallation {
+class AppInstallation {
+  const AppInstallation({required this.version, required this.buildNumber});
+
+  final String version;
+  final int buildNumber;
+}
+
+class AndroidInstallation extends AppInstallation {
   const AndroidInstallation({
     required this.packageId,
-    required this.version,
-    required this.buildNumber,
+    required super.version,
+    required super.buildNumber,
     required this.abis,
     required this.certificates,
   });
@@ -17,8 +24,6 @@ class AndroidInstallation {
       );
 
   final String packageId;
-  final String version;
-  final int buildNumber;
   final List<String> abis;
   final List<String> certificates;
 }

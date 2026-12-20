@@ -1,21 +1,43 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:rucio_flutter/models/app_release.dart';
 import 'package:rucio_flutter/models/book.dart';
 import 'package:rucio_flutter/models/epub_metadata.dart';
+import 'package:rucio_flutter/providers/app_update_provider.dart';
 import 'package:rucio_flutter/providers/auth_provider.dart';
 import 'package:rucio_flutter/providers/book_progresses_provider.dart';
 import 'package:rucio_flutter/providers/books_provider.dart';
 import 'package:rucio_flutter/providers/library_provider.dart';
 import 'package:rucio_flutter/screens/library_screen.dart';
+import 'package:rucio_flutter/services/app_update_service.dart';
 import 'package:rucio_flutter/services/epub_metadata_service.dart';
 import 'package:rucio_flutter/widgets/book_card.dart';
 import 'package:rucio_flutter/widgets/bookshelf.dart';
 import 'package:rucio_flutter/widgets/rucio_loading.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+class _Updates extends Fake implements AppUpdateService {
+  int checks = 0;
+
+  @override
+  bool get isWindows => true;
+
+  @override
+  Future<AppInstallation> installation() async =>
+      const AppInstallation(version: '1.0.6', buildNumber: 7);
+
+  @override
+  Future<AppRelease?> check(String userId, AppInstallation installed) async {
+    checks++;
+    return null;
+  }
+}
 
 class _Auth extends StateNotifier<AppAuthState> implements AuthNotifier {
   _Auth() : super(const AppAuthState(isLoading: true));
@@ -94,6 +116,37 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Windows checks at startup and the menu can check again', (
+    tester,
+  ) async {
+    final auth = _Auth()..ready();
+    final updates = _Updates();
+    late _Books books;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith((ref) => auth),
+          updateServiceProvider.overrideWithValue(updates),
+          booksProvider.overrideWith((ref) => books = _Books(ref)),
+          bookProgressesProvider.overrideWith((ref) async => {}),
+        ],
+        child: const MaterialApp(home: LibraryScreen()),
+      ),
+    );
+    await tester.pump();
+    books.loaded(0);
+    await tester.pumpAndSettle();
+    expect(updates.checks, 1);
+    expect(find.text('Actualizaciones de Rucio'), findsNothing);
+    await tester.tap(find.byTooltip('Opciones'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Buscar actualizaciones'));
+    await tester.pumpAndSettle();
+    expect(updates.checks, 2);
+    expect(find.text('No hay actualizaciones disponibles.'), findsOneWidget);
+    expect(find.text('Versión instalada: 1.0.6 (7)'), findsOneWidget);
+  }, skip: !Platform.isWindows);
+
   for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
     testWidgets(
       'Double tap toggles layouts and a single tap opens a book with $kind',
@@ -115,6 +168,7 @@ void main() {
           ProviderScope(
             overrides: [
               authProvider.overrideWith((ref) => auth),
+              updateServiceProvider.overrideWithValue(_Updates()),
               booksProvider.overrideWith((ref) => books = _Books(ref)),
               bookProgressesProvider.overrideWith((ref) async => {}),
             ],
@@ -291,6 +345,7 @@ void main() {
         ProviderScope(
           overrides: [
             authProvider.overrideWith((ref) => auth),
+            updateServiceProvider.overrideWithValue(_Updates()),
             booksProvider.overrideWith((ref) => books = _Books(ref)),
             bookProgressesProvider.overrideWith((ref) async => {}),
             epubMetadataServiceProvider.overrideWithValue(metadata),
@@ -396,6 +451,7 @@ void main() {
           ProviderScope(
             overrides: [
               authProvider.overrideWith((ref) => auth),
+              updateServiceProvider.overrideWithValue(_Updates()),
               booksProvider.overrideWith((ref) => books = _Books(ref)),
               bookProgressesProvider.overrideWith((ref) async => {'1': 42.0}),
               highlightCountsProvider.overrideWith(
@@ -474,6 +530,7 @@ void main() {
         ProviderScope(
           overrides: [
             authProvider.overrideWith((ref) => auth),
+            updateServiceProvider.overrideWithValue(_Updates()),
             booksProvider.overrideWith((ref) => books = _Books(ref)),
             bookProgressesProvider.overrideWith((ref) async => {}),
           ],

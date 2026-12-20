@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rucio_flutter/models/app_release.dart';
 import 'package:rucio_flutter/providers/app_update_provider.dart';
 import 'package:rucio_flutter/services/android_update_service.dart';
+import 'package:rucio_flutter/services/windows_update_service.dart';
 import 'package:rucio_flutter/widgets/app_update_dialog.dart';
 
 class UnusedSource implements UpdateSource {
@@ -17,10 +18,16 @@ class UnusedSource implements UpdateSource {
 }
 
 class DialogController extends AppUpdateController {
-  DialogController()
-    : super(AndroidUpdateService(source: UnusedSource()), 'user') {
+  DialogController({bool windows = false})
+    : super(
+        windows
+            ? WindowsUpdateService(source: UnusedSource())
+            : AndroidUpdateService(source: UnusedSource()),
+        'user',
+      ) {
     state = AppUpdateState(
       phase: UpdatePhase.ready,
+      canInstall: windows,
       release: AppRelease(
         version: '1.0.1',
         buildNumber: 2,
@@ -57,6 +64,24 @@ class DialogController extends AppUpdateController {
 }
 
 void main() {
+  testWidgets('Windows offers restart without Android permissions', (
+    tester,
+  ) async {
+    final controller = DialogController(windows: true);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appUpdateProvider.overrideWith((ref) => controller)],
+        child: const MaterialApp(home: AppUpdateDialog()),
+      ),
+    );
+    expect(find.textContaining('Android'), findsNothing);
+    expect(find.text('Permitir instalación'), findsNothing);
+    await tester.tap(find.text('Instalar y reiniciar'));
+    await tester.pumpAndSettle();
+    expect(controller.installed, isTrue);
+    expect(controller.permissionRequested, isFalse);
+  });
+
   testWidgets('fits a phone and offers permission before installation', (
     tester,
   ) async {

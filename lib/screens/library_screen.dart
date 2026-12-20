@@ -32,11 +32,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   bool _updateDialogOpen = false;
 
   Future<void> _checkUpdates({bool automatic = false}) async {
-    if (!Platform.isAndroid || _updateDialogOpen || !mounted) return;
+    if (!(Platform.isAndroid || Platform.isWindows) ||
+        _updateDialogOpen ||
+        !mounted) {
+      return;
+    }
     final controller = ref.read(appUpdateProvider.notifier);
     if (automatic) {
       if (!await controller.check(automatic: true) ||
           !mounted ||
+          ModalRoute.of(context)?.isCurrent != true ||
           _updateDialogOpen) {
         return;
       }
@@ -298,7 +303,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ),
         actions: [
-          if (Platform.isAndroid)
+          if (Platform.isAndroid || Platform.isWindows)
             PopupMenuButton<String>(
               tooltip: 'Opciones',
               onSelected: (_) => unawaited(_checkUpdates()),

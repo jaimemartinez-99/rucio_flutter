@@ -7,8 +7,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'config/supabase_config.dart';
 import 'router/app_router.dart';
 import 'services/audio_media_handler.dart';
+import 'services/windows_update_service.dart';
 
-void main() async {
+void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final audioHandler = Platform.isAndroid
       ? await AudioMediaHandler.initialize()
@@ -17,6 +18,12 @@ void main() async {
     url: SupabaseConfig.url,
     publishableKey: SupabaseConfig.anonKey,
   );
+
+  if (Platform.isWindows && args.contains('--rucio-update')) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await WindowsUpdateService.confirmStartup();
+    });
+  }
 
   runApp(
     ProviderScope(

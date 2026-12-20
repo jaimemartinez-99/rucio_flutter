@@ -8,9 +8,18 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/app_release.dart';
 import '../services/android_update_service.dart';
+import '../services/windows_update_service.dart';
 import 'auth_provider.dart';
 
-enum UpdatePhase { idle, checking, current, available, downloading, ready }
+enum UpdatePhase {
+  idle,
+  checking,
+  current,
+  available,
+  downloading,
+  ready,
+  installing,
+}
 
 class AppUpdateState {
   const AppUpdateState({
@@ -23,22 +32,28 @@ class AppUpdateState {
   });
 
   final UpdatePhase phase;
-  final AndroidInstallation? installed;
+  final AppInstallation? installed;
   final AppRelease? release;
   final double progress;
   final String? error;
   final bool canInstall;
   bool get busy =>
-      phase == UpdatePhase.checking || phase == UpdatePhase.downloading;
+      phase == UpdatePhase.checking ||
+      phase == UpdatePhase.downloading ||
+      phase == UpdatePhase.installing;
 }
 
 class AppUpdateController extends StateNotifier<AppUpdateState> {
   AppUpdateController(this.service, this.userId)
     : super(const AppUpdateState());
-  final AndroidUpdateService service;
+  final AppUpdateService service;
   final String? userId;
   CancelToken? _cancel;
-  File? _apk;
+  File? _package;
+
+  String get _checkKey => service.isWindows
+      ? 'updates.windows.lastCheck.$userId'
+      : 'updates.lastCheck.$userId';
 
   String _message(Object error) {
     if (error is UpdateException) return error.message;
@@ -46,6 +61,11 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
       return error.message.isNotEmpty
           ? error.message
           : 'La información de la actualización no es válida.';
+    }
+    if (service.isWindows &&
+        state.phase == UpdatePhase.installing &&
+        error is FileSystemException) {
+      return 'No se pudo instalar la actualización. Comprueba el espacio disponible y los permisos de la carpeta de Rucio.';
     }
     if (error is PlatformException) {
       return error.message ?? 'No se pudo abrir el instalador.';
@@ -57,7 +77,7 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
     if (state.busy || userId == null) return false;
     if (automatic) {
       final prefs = await SharedPreferences.getInstance();
-      final last = prefs.getInt('updates.lastCheck.$userId') ?? 0;
+      final last = prefs.getInt(_checkKey) ?? 0;
       if (DateTime.now().millisecondsSinceEpoch - last <
           const Duration(hours: 12).inMilliseconds) {
         return false;
@@ -78,10 +98,7 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
         release: release,
       );
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(
-        'updates.lastCheck.$userId',
-        DateTime.now().millisecondsSinceEpoch,
-      );
+      await prefs.setInt(_checkKey, DateTime.now().millisecondsSinceEpoch);
       return release != null;
     } catch (error) {
       if (mounted) {
@@ -106,7 +123,7 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
       release: release,
     );
     try {
-      final apk = await service.download(
+      final package = await service.download(
         userId!,
         release,
         cancelToken: token,
@@ -122,7 +139,7 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
         },
       );
       if (!mounted || token.isCancelled) return;
-      _apk = apk;
+      _package = package;
       final permitted = await service.canInstall();
       if (mounted) {
         state = AppUpdateState(
@@ -151,7 +168,7 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
   }
 
   Future<void> refreshPermission() async {
-    if (state.phase != UpdatePhase.ready) return;
+    if (service.isWindows || state.phase != UpdatePhase.ready) return;
     try {
       final permitted = await service.canInstall();
       if (mounted) {
@@ -166,7 +183,7 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
   }
 
   Future<void> install() async {
-    if (_apk == null ||
+    if (_package == null ||
         state.release == null ||
         state.phase != UpdatePhase.ready) {
       return;
@@ -176,11 +193,20 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
         await service.requestPermission();
         return;
       }
-      await service.install(_apk!, state.release!);
+      if (!mounted || state.phase != UpdatePhase.ready) return;
+      final ready = state;
+      state = AppUpdateState(
+        phase: UpdatePhase.installing,
+        installed: ready.installed,
+        release: ready.release,
+        canInstall: true,
+      );
+      await service.install(_package!, ready.release!);
+      if (mounted) state = ready;
     } catch (error) {
       if (mounted) {
         state = AppUpdateState(
-          phase: state.phase,
+          phase: UpdatePhase.ready,
           installed: state.installed,
           release: state.release,
           canInstall: state.canInstall,
@@ -197,17 +223,18 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
   }
 }
 
-final androidUpdateServiceProvider = Provider<AndroidUpdateService>(
-  (ref) => AndroidUpdateService(
-    source: SupabaseUpdateSource(Supabase.instance.client),
-  ),
-);
+final updateServiceProvider = Provider<AppUpdateService>((ref) {
+  final client = Supabase.instance.client;
+  if (Platform.isWindows) {
+    return WindowsUpdateService(
+      source: SupabaseUpdateSource(client, platform: 'windows'),
+    );
+  }
+  return AndroidUpdateService(source: SupabaseUpdateSource(client));
+});
 
 final appUpdateProvider =
     StateNotifierProvider<AppUpdateController, AppUpdateState>((ref) {
       final userId = ref.watch(authProvider.select((state) => state.user?.id));
-      return AppUpdateController(
-        ref.read(androidUpdateServiceProvider),
-        userId,
-      );
+      return AppUpdateController(ref.read(updateServiceProvider), userId);
     });
