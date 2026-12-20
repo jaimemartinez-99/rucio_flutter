@@ -220,12 +220,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         : null;
     final counts = highlights?.valueOrNull;
     final pages = options.shelves
-        ? ref.watch(shelfPagesProvider).counts
+        ? ref.watch(shelfPagesProvider.select((state) => state.counts))
         : const <String, int>{};
-    final filtered = options.ordered(
-      ref.read(booksProvider.notifier).filteredBooks,
-      counts ?? {},
-    );
+    final filtered = ref.watch(orderedBooksProvider);
     final progressMap = ref.watch(bookProgressesProvider).valueOrNull ?? {};
 
     return Scaffold(

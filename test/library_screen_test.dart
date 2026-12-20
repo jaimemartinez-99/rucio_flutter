@@ -135,11 +135,12 @@ void main() {
       final original = tester.getRect(find.byKey(const ValueKey('1')));
       expect(find.byType(BookCover), findsNothing);
       expect(
-        tester.getSize(find.byKey(const ValueKey('0'))).width,
+        tester.getRect(find.byKey(const ValueKey('0'))).width,
         original.width,
       );
       expect(nextRow.width, original.width);
       expect(nextRow.top, greaterThan(original.bottom));
+      final stationaryTitle = tester.widget<Text>(find.text('Libro 5'));
       for (final i in [0, 1, 10, 8, 2, 1]) {
         final item = find.byKey(ValueKey('$i'));
         final pointer = tester.getCenter(item);
@@ -158,6 +159,10 @@ void main() {
         expect(rect.bottom, original.bottom);
         expect(rect.right, lessThanOrEqualTo(780.001));
         expect(tester.getRect(nextBook), nextRow);
+        expect(
+          tester.widget<Text>(find.text('Libro 5')),
+          same(stationaryTitle),
+        );
       }
       for (final i in [2, 3, 4, 5, 6, 7, 8, 9]) {
         await mouse.moveTo(tester.getCenter(find.byKey(ValueKey('$i'))));
@@ -180,6 +185,29 @@ void main() {
       expect(find.byType(BookCover), findsNothing);
       expect(tester.getRect(nextBook), nextRow);
       expect(tester.getRect(find.byKey(const ValueKey('1'))), original);
+    },
+  );
+
+  test(
+    'Density changes reuse the ordered collection and searches update it',
+    () async {
+      final container = ProviderContainer(
+        overrides: [booksProvider.overrideWith(_Books.new)],
+      );
+      addTearDown(container.dispose);
+      final books = container.read(booksProvider.notifier) as _Books;
+      books.loaded(90);
+      final options = container.read(libraryOptionsProvider.notifier);
+      final results = container.listen(orderedBooksProvider, (_, _) {});
+      final first = results.read();
+      await options.update(columns: 6);
+      expect(results.read(), same(first));
+      await options.update(shelves: true);
+      expect(results.read(), same(first));
+      await options.update(sort: LibrarySort.title, ascending: false);
+      expect(results.read().first.title, 'Libro 9');
+      books.searchBooks('Autor 79');
+      expect(results.read().single.title, 'Libro 79');
     },
   );
 
@@ -336,8 +364,8 @@ void main() {
         await closeSettings(tester);
         expect(find.byType(Bookshelf), findsOneWidget);
         expect(
-          tester.getSize(find.byKey(const ValueKey('2'))).width,
-          greaterThan(tester.getSize(find.byKey(const ValueKey('1'))).width),
+          tester.getRect(find.byKey(const ValueKey('2'))).width,
+          greaterThan(tester.getRect(find.byKey(const ValueKey('1'))).width),
         );
         await tester.longPress(find.byKey(const ValueKey('1')));
         await tester.pumpAndSettle();

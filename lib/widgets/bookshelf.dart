@@ -29,18 +29,20 @@ class Bookshelf extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        double snap(double value) => (value * dpr).round() / dpr;
         final available = math.max(1.0, constraints.maxWidth - 40);
         final rows = <List<_Volume>>[];
         var remaining = 0.0;
         for (final book in books) {
           final count = pages[book.id] ?? 0;
           final scale = count > 0 ? count / (count + 360) : .45;
-          final spine = 47 + scale * 44;
+          final spine = snap(47 + scale * 44);
           if (remaining < spine || rows.isEmpty) {
             rows.add([]);
             remaining = available;
           }
-          final height = 172 + 85 * scale;
+          final height = snap(172 + 85 * scale);
           final width = math.min(available, spine);
           rows.last.add(_Volume(book, width, height));
           remaining -= width;
@@ -57,7 +59,6 @@ class Bookshelf extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 29),
               child: _ShelfRow(
                 volumes: rows[index],
-                available: available,
                 progress: progress,
                 counts: counts,
                 pages: pages,
@@ -81,7 +82,6 @@ class _Volume {
 class _ShelfRow extends StatefulWidget {
   const _ShelfRow({
     required this.volumes,
-    required this.available,
     required this.progress,
     required this.counts,
     required this.pages,
@@ -89,7 +89,6 @@ class _ShelfRow extends StatefulWidget {
   });
 
   final List<_Volume> volumes;
-  final double available;
   final Map<String, double> progress;
   final Map<String, int>? counts;
   final Map<String, int> pages;
@@ -103,74 +102,133 @@ class _ShelfRowState extends State<_ShelfRow>
     with SingleTickerProviderStateMixin {
   late final _animation = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
+    duration: const Duration(milliseconds: 185),
+  )..addListener(_tick);
   String? _hovered;
+  final _turns = <String, ValueNotifier<double>>{};
   Map<String, double> _from = {};
 
-  double _turn(_Volume volume) {
-    final id = volume.book.id;
-    final start = _from[id] ?? 0;
-    final target = id == _hovered ? 1.0 : 0.0;
-    return start +
-        (target - start) * Curves.easeInOutCubic.transform(_animation.value);
+  void _tick() {
+    final t = Curves.easeOutCubic.transform(_animation.value);
+    for (final entry in _from.entries) {
+      final target = entry.key == _hovered ? 1.0 : 0.0;
+      final value = entry.value + (target - entry.value) * t;
+      _turns[entry.key]?.value = value < .002 ? 0 : value;
+    }
   }
 
   void _hover(String id, bool inside) {
     if (!inside && _hovered != id) return;
-    _from = {for (final v in widget.volumes) v.book.id: _turn(v)};
     _hovered = inside ? id : null;
+    _from = {
+      for (final entry in _turns.entries)
+        if (entry.value.value > 0 || entry.key == _hovered)
+          entry.key: entry.value.value,
+    };
     _animation.forward(from: 0);
+  }
+
+  @override
+  void didUpdateWidget(_ShelfRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final ids = widget.volumes.map((v) => v.book.id).toSet();
+    _turns.removeWhere((id, turn) {
+      if (ids.contains(id)) return false;
+      turn.dispose();
+      return true;
+    });
+    if (!ids.contains(_hovered)) _hovered = null;
   }
 
   @override
   void dispose() {
     _animation.dispose();
+    for (final turn in _turns.values) {
+      turn.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final total = widget.volumes.fold<double>(0, (sum, v) => sum + v.width);
-    return AnimatedBuilder(
-      animation: _animation,
-      builder: (context, _) {
-        final turns = widget.volumes.map(_turn).toList();
-        const extra = 80.0;
-        final expansion = turns.fold<double>(0, (sum, t) => sum + t * extra);
-        final scale = math.min(1.0, (widget.available - expansion) / total);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            for (final (i, volume) in widget.volumes.indexed)
-              _ShelfBook(
-                key: ValueKey(volume.book.id),
-                volume: volume,
-                width: volume.width * scale + extra * turns[i],
-                turn: turns[i],
-                hovered: volume.book.id == _hovered,
-                pages: widget.pages[volume.book.id] ?? 0,
-                progress: widget.progress[volume.book.id] ?? 0,
-                count: widget.counts == null
-                    ? null
-                    : widget.counts![volume.book.id] ?? 0,
-                onManage: () => widget.onManage(volume.book),
-                onHover: (inside) => _hover(volume.book.id, inside),
-              ),
-          ],
-        );
-      },
+    final turns = [
+      for (final v in widget.volumes)
+        _turns.putIfAbsent(v.book.id, () => ValueNotifier(0.0)),
+    ];
+    return Flow(
+      delegate: _ShelfLayout(widget.volumes, turns, _animation),
+      children: [
+        for (final (i, volume) in widget.volumes.indexed)
+          _ShelfBook(
+            key: ValueKey(volume.book.id),
+            volume: volume,
+            turn: turns[i],
+            pages: widget.pages[volume.book.id] ?? 0,
+            progress: widget.progress[volume.book.id] ?? 0,
+            count: widget.counts == null
+                ? null
+                : widget.counts![volume.book.id] ?? 0,
+            onManage: () => widget.onManage(volume.book),
+            onHover: (inside) => _hover(volume.book.id, inside),
+          ),
+      ],
     );
   }
+}
+
+class _ShelfLayout extends FlowDelegate {
+  _ShelfLayout(this.volumes, this.turns, Animation<double> animation)
+    : total = volumes.fold<double>(0, (sum, v) => sum + v.width),
+      super(repaint: animation);
+
+  final List<_Volume> volumes;
+  final List<ValueNotifier<double>> turns;
+  final double total;
+  static const extra = 80.0;
+
+  @override
+  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) =>
+      BoxConstraints.tightFor(
+        width: volumes[i].width + extra,
+        height: volumes[i].height,
+      );
+
+  @override
+  void paintChildren(FlowPaintingContext context) {
+    final expansion = turns.fold<double>(
+      0,
+      (sum, turn) => sum + turn.value * extra,
+    );
+    final scale = math.min(1.0, (context.size.width - expansion) / total);
+    var x = 0.0;
+    for (var i = 0; i < volumes.length; i++) {
+      final volume = volumes[i];
+      final width = volume.width * scale + extra * turns[i].value;
+      context.paintChild(
+        i,
+        transform: Matrix4.translationValues(
+          x,
+          context.size.height - volume.height,
+          0,
+        )..scaleByDouble(width / (volume.width + extra), 1, 1, 1),
+      );
+      x += width;
+    }
+  }
+
+  @override
+  bool shouldRelayout(_ShelfLayout oldDelegate) =>
+      volumes != oldDelegate.volumes;
+
+  @override
+  bool shouldRepaint(_ShelfLayout oldDelegate) => true;
 }
 
 class _ShelfBook extends StatelessWidget {
   const _ShelfBook({
     super.key,
     required this.volume,
-    required this.width,
     required this.turn,
-    required this.hovered,
     required this.pages,
     required this.progress,
     required this.count,
@@ -179,9 +237,7 @@ class _ShelfBook extends StatelessWidget {
   });
 
   final _Volume volume;
-  final double width;
-  final double turn;
-  final bool hovered;
+  final ValueNotifier<double> turn;
   final int pages;
   final double progress;
   final int? count;
@@ -199,6 +255,7 @@ class _ShelfBook extends StatelessWidget {
     Color(0xff28546b),
     Color(0xff86602d),
   ];
+
   @override
   Widget build(BuildContext context) {
     final book = volume.book;
@@ -210,114 +267,77 @@ class _ShelfBook extends StatelessWidget {
       if (count != null) '$count highlights',
       if (progress > 0) '${progress.round()} % leído',
     ].join(' · ');
-    final gap = math.min(width - 1, 1.5 + 7.5 * turn);
-    final spineWidth = (width - gap) * (1 - turn);
-    return SizedBox(
-      width: width,
-      height: volume.height,
-      child: Semantics(
-        label: label,
-        button: true,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: () => context.go('/reader/${book.id}'),
-            onLongPress: onManage,
-            onSecondaryTap: onManage,
-            onHover: onHover,
-            child: ExcludeSemantics(
-              child: Container(
-                margin: EdgeInsets.only(right: gap),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(4),
-                  color: color,
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Colors.black87,
-                      offset: Offset(3, 3),
-                      blurRadius: 4,
-                    ),
-                  ],
+    final expanded = volume.width + _ShelfLayout.extra;
+    final spineWidth = math.max(1.0, volume.width - 2);
+    final fullWidth = expanded * spineWidth / volume.width;
+    final front = RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: ColoredBox(
+          color: color,
+          child: CustomPaint(
+            foregroundPainter: const _Binding(true, 0),
+            child: BookCover(
+              book: book,
+              cacheWidth: 256,
+              placeholder: CustomPaint(
+                painter: const _CoverFrame(),
+                child: _Lettering(book: book, face: true),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Semantics(
+      label: label,
+      button: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => context.go('/reader/${book.id}'),
+          onLongPress: onManage,
+          onSecondaryTap: onManage,
+          onHover: onHover,
+          hoverColor: Colors.transparent,
+          child: ExcludeSemantics(
+            child: Padding(
+              padding: EdgeInsets.only(right: expanded - fullWidth),
+              child: ValueListenableBuilder<double>(
+                valueListenable: turn,
+                child: SizedBox(
+                  width: spineWidth,
+                  height: volume.height,
+                  child: _Spine(
+                    book: book,
+                    color: color,
+                    progress: progress,
+                    count: count,
+                  ),
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: Stack(
+                builder: (context, amount, spine) => Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (turn < 1)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: fullWidth * (1 - amount),
+                      child: FittedBox(fit: BoxFit.fill, child: spine),
+                    ),
+                    if (amount > 0)
                       Positioned(
-                        left: 0,
-                        top: 0,
-                        bottom: 0,
-                        width: spineWidth,
-                        child: FittedBox(
-                          fit: BoxFit.fill,
-                          child: SizedBox(
-                            width: volume.width - 1.5,
-                            height: volume.height,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                if (book.coverUrl != null)
-                                  _SpineTexture(book: book),
-                                CustomPaint(
-                                  painter: _Binding(
-                                    false,
-                                    book.id.hashCode % 3,
-                                  ),
-                                ),
-                                _Lettering(book: book, face: false),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (turn > 0)
-                      Positioned(
-                        key: const ValueKey('front'),
-                        left: spineWidth,
                         top: 0,
                         right: 0,
                         bottom: 0,
+                        width: fullWidth * amount,
                         child: FittedBox(
                           fit: BoxFit.fill,
                           child: SizedBox(
-                            width: width - gap,
+                            width: fullWidth,
                             height: volume.height,
-                            child: CustomPaint(
-                              foregroundPainter: const _Binding(true, 0),
-                              child: BookCover(
-                                book: book,
-                                placeholder: CustomPaint(
-                                  painter: const _CoverFrame(),
-                                  child: _Lettering(book: book, face: true),
-                                ),
-                              ),
-                            ),
+                            child: front,
                           ),
-                        ),
-                      ),
-                    if (!hovered && count != null && turn == 0)
-                      Positioned(
-                        bottom: 10,
-                        left: 3,
-                        right: 3,
-                        child: Center(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: HighlightBadge(count: count!),
-                          ),
-                        ),
-                      ),
-                    if (!hovered && progress > 0)
-                      Positioned(
-                        left: 4,
-                        right: 4,
-                        bottom: 4,
-                        child: LinearProgressIndicator(
-                          value: progress.clamp(0, 100) / 100,
-                          color: const Color(0xffffc276),
-                          backgroundColor: Colors.black45,
-                          minHeight: 3,
                         ),
                       ),
                   ],
@@ -331,35 +351,133 @@ class _ShelfBook extends StatelessWidget {
   }
 }
 
-class _SpineTexture extends StatelessWidget {
-  const _SpineTexture({required this.book});
+class _Spine extends StatefulWidget {
+  const _Spine({
+    required this.book,
+    required this.color,
+    required this.progress,
+    required this.count,
+  });
   final Book book;
+  final Color color;
+  final double progress;
+  final int? count;
+
+  @override
+  State<_Spine> createState() => _SpineState();
+}
+
+class _SpineState extends State<_Spine> {
+  final _snapshot = SnapshotController(allowSnapshotting: true);
+  static final _soften = ImageFilter.blur(sigmaX: 1.4, sigmaY: 1.4);
+  bool _hasTexture = false;
+
+  void _textureReady() {
+    if (_hasTexture) return;
+    _hasTexture = true;
+    _snapshot.clear();
+  }
+
+  @override
+  void didUpdateWidget(_Spine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.book.coverUrl != oldWidget.book.coverUrl) {
+      _hasTexture = false;
+      _snapshot.clear();
+    } else if (widget.book.title != oldWidget.book.title ||
+        widget.book.author != oldWidget.book.author ||
+        widget.progress != oldWidget.progress ||
+        widget.count != oldWidget.count) {
+      _snapshot.clear();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _snapshot.clear();
+  }
+
+  @override
+  void dispose() {
+    _snapshot.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0x24090810),
-            Color(0x99090810),
-            Color(0x99090810),
-            Color(0x24090810),
-          ],
-          stops: [0, .21, .79, 1],
-        ),
-      ),
-      child: ImageFiltered(
-        imageFilter: ImageFilter.blur(sigmaX: 1.4, sigmaY: 1.4),
-        child: BookCover(
-          book: book,
-          fit: BoxFit.cover,
-          cacheWidth: 180,
-          loading: const SizedBox.shrink(),
-          placeholder: const SizedBox.shrink(),
+    MediaQuery.textScalerOf(context);
+    MediaQuery.devicePixelRatioOf(context);
+    final book = widget.book;
+    return SnapshotWidget(
+      controller: _snapshot,
+      autoresize: true,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: ColoredBox(
+          color: widget.color,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (book.coverUrl != null)
+                DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x24090810),
+                        Color(0xa8090810),
+                        Color(0xa8090810),
+                        Color(0x24090810),
+                      ],
+                      stops: [0, .21, .79, 1],
+                    ),
+                  ),
+                  child: ImageFiltered(
+                    imageFilter: _soften,
+                    child: BookCover(
+                      book: book,
+                      fit: BoxFit.cover,
+                      cacheWidth: 256,
+                      onFrame: _textureReady,
+                      loading: const SizedBox.shrink(),
+                      placeholder: const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              CustomPaint(painter: _Binding(false, book.id.hashCode % 3)),
+              _Lettering(book: book, face: false),
+              if (widget.count case final count?)
+                Positioned(
+                  bottom: 10,
+                  left: 3,
+                  right: 3,
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: HighlightBadge(count: count),
+                    ),
+                  ),
+                ),
+              if (widget.progress > 0)
+                Positioned(
+                  left: 4,
+                  right: 4,
+                  bottom: 4,
+                  height: 3,
+                  child: ColoredBox(
+                    color: Colors.black45,
+                    child: FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: widget.progress.clamp(0, 100) / 100,
+                      child: const ColoredBox(color: Color(0xffffc276)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -420,7 +538,9 @@ class _Lettering extends StatelessWidget {
                         height: 1.1,
                         letterSpacing: .35,
                         color: Color(0xfff5dab0),
-                        shadows: [Shadow(blurRadius: 3, color: Colors.black)],
+                        shadows: [
+                          Shadow(offset: Offset(0, 1), color: Colors.black87),
+                        ],
                       ),
                     ),
                   ],
@@ -496,11 +616,6 @@ class _Binding extends CustomPainter {
         }
       }
       canvas.restore();
-      paint.color = const Color(0x0affffff);
-      for (double y = 0; y < height; y += 3) {
-        canvas.drawLine(Offset(0, y), Offset(width, y + 1), paint);
-      }
-      paint.color = Colors.white;
     }
     final sheen = face
         ? const LinearGradient(
@@ -587,7 +702,7 @@ class _WoodShelf extends CustomPainter {
     paint
       ..shader = null
       ..style = PaintingStyle.stroke;
-    for (var i = 0; i < 80; i++) {
+    for (var i = 0; i < 18; i++) {
       final y = h - random.nextDouble() * 42;
       final x = random.nextDouble() * (width + 160) - 160;
       final length = 40 + random.nextDouble() * width / 2;

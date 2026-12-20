@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -105,7 +106,8 @@ class LibraryOptionsNotifier extends StateNotifier<LibraryOptions> {
     bool? ascending,
     int? columns,
   }) async {
-    state = LibraryOptions(
+    final previous = state;
+    final next = LibraryOptions(
       shelves: shelves ?? state.shelves,
       sort: sort ?? state.sort,
       ascending:
@@ -115,14 +117,25 @@ class LibraryOptionsNotifier extends StateNotifier<LibraryOptions> {
               : sort == LibrarySort.title || sort == LibrarySort.author),
       columns: columns ?? state.columns,
     );
+    if (previous.shelves == next.shelves &&
+        previous.sort == next.sort &&
+        previous.ascending == next.ascending &&
+        previous.columns == next.columns) {
+      return;
+    }
+    state = next;
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       await Future.wait([
-        prefs.setBool('library.shelves', state.shelves),
-        prefs.setString('library.sort', state.sort.name),
-        prefs.setBool('library.ascending', state.ascending),
-        prefs.setInt('library.columns', state.columns),
+        if (previous.shelves != next.shelves)
+          prefs.setBool('library.shelves', next.shelves),
+        if (previous.sort != next.sort)
+          prefs.setString('library.sort', next.sort.name),
+        if (previous.ascending != next.ascending)
+          prefs.setBool('library.ascending', next.ascending),
+        if (previous.columns != next.columns)
+          prefs.setInt('library.columns', next.columns),
       ]);
     } catch (_) {}
   }
@@ -150,6 +163,24 @@ final highlightCountsProvider = FutureProvider.autoDispose<Map<String, int>>((
       row['id'] as String:
           ((row['highlights'] as List).firstOrNull?['count'] as int?) ?? 0,
   };
+});
+
+final orderedBooksProvider = Provider.autoDispose<List<Book>>((ref) {
+  ref.watch(booksProvider.select((state) => (state.books, state.searchQuery)));
+  final (sort, ascending) = ref.watch(
+    libraryOptionsProvider.select(
+      (options) => (options.sort, options.ascending),
+    ),
+  );
+  final counts = sort == LibrarySort.highlights
+      ? ref.watch(
+          highlightCountsProvider.select((result) => result.valueOrNull),
+        )
+      : null;
+  return LibraryOptions(
+    sort: sort,
+    ascending: ascending,
+  ).ordered(ref.read(booksProvider.notifier).filteredBooks, counts ?? const {});
 });
 
 class ShelfPages {
@@ -186,7 +217,9 @@ class ShelfPagesNotifier extends StateNotifier<ShelfPages> {
         }
       } catch (_) {}
       if (!mounted) return;
-      state = ShelfPages(counts: {...counts}, downloading: download);
+      if (!mapEquals(counts, state.counts)) {
+        state = ShelfPages(counts: {...counts}, downloading: download);
+      }
       for (final book in _books) {
         if (!mounted) return;
         if (counts.containsKey(book.id) || book.filePath == null) continue;
@@ -205,7 +238,12 @@ class ShelfPagesNotifier extends StateNotifier<ShelfPages> {
         }
       }
     } finally {
-      if (mounted) state = ShelfPages(counts: counts, busy: false);
+      if (mounted) {
+        state = ShelfPages(
+          counts: mapEquals(counts, state.counts) ? state.counts : counts,
+          busy: false,
+        );
+      }
     }
   }
 }

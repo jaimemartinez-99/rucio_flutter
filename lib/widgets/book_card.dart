@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show SynchronousFuture, compute;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -112,13 +115,14 @@ class BookCard extends StatelessWidget {
   }
 }
 
-class BookCover extends StatefulWidget {
+class BookCover extends StatelessWidget {
   const BookCover({
     super.key,
     required this.book,
     required this.placeholder,
     this.fit = BoxFit.contain,
     this.cacheWidth = 480,
+    this.onFrame,
     this.loading = const RucioLoading(size: 48),
   });
 
@@ -126,67 +130,66 @@ class BookCover extends StatefulWidget {
   final Widget placeholder;
   final BoxFit fit;
   final int cacheWidth;
+  final VoidCallback? onFrame;
   final Widget loading;
 
   @override
-  State<BookCover> createState() => _BookCoverState();
-}
-
-class _BookCoverState extends State<BookCover> {
-  static final _covers = <Book, Future<Uint8List?>>{};
-  Future<Uint8List?>? _cover;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadCover();
-  }
-
-  @override
-  void didUpdateWidget(BookCover oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.book.coverUrl != widget.book.coverUrl) _loadCover();
-  }
-
-  void _loadCover() {
-    final dataUrl = widget.book.coverUrl;
-    if (dataUrl == null) {
-      _cover = null;
-      return;
-    }
-    _cover = _covers.remove(widget.book) ?? compute(_decodeCover, dataUrl);
-    _covers[widget.book] = _cover!;
-    if (_covers.length > 32) _covers.remove(_covers.keys.first);
-  }
-
-  static Uint8List? _decodeCover(String dataUrl) {
-    try {
-      return base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (_cover == null) return widget.placeholder;
-    return FutureBuilder<Uint8List?>(
-      future: _cover,
-      builder: (context, snapshot) {
-        final loading = widget.loading;
-        if (snapshot.connectionState != ConnectionState.done) return loading;
-        final bytes = snapshot.data;
-        if (bytes == null) return widget.placeholder;
-        return Image.memory(
-          bytes,
-          cacheWidth: widget.cacheWidth,
-          fit: widget.fit,
-          frameBuilder: (_, child, frame, _) => frame == null ? loading : child,
-          errorBuilder: (_, _, _) => widget.placeholder,
-        );
+    final url = book.coverUrl;
+    if (url == null || url.isEmpty) return placeholder;
+    return Image(
+      image: ResizeImage(_CoverImage(book.id, url), width: cacheWidth),
+      fit: fit,
+      filterQuality: FilterQuality.low,
+      frameBuilder: (_, child, frame, synchronous) {
+        if (frame == null) return loading;
+        if (!synchronous) onFrame?.call();
+        return child;
       },
+      errorBuilder: (_, _, _) => placeholder,
     );
   }
+}
+
+class _CoverImage extends ImageProvider<_CoverImage> {
+  const _CoverImage(this.id, this.url);
+  final String id;
+  final String url;
+
+  static final _slots = Queue.of(List.generate(3, (_) => Future<void>.value()));
+
+  @override
+  Future<_CoverImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _CoverImage key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(codec: key._load(decode), scale: 1);
+
+  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+    final free = _slots.removeFirst();
+    final done = Completer<void>();
+    _slots.addLast(done.future);
+    await free;
+    try {
+      final bytes = await compute(_decodeCover, url);
+      return await decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    } finally {
+      done.complete();
+    }
+  }
+
+  static Uint8List _decodeCover(String dataUrl) =>
+      base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1));
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CoverImage && other.id == id && other.url == url;
+
+  @override
+  int get hashCode => id.hashCode;
 }
 
 class HighlightBadge extends StatelessWidget {
