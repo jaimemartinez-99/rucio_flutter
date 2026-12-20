@@ -67,20 +67,21 @@ class _BookInfoDialogState extends ConsumerState<BookInfoDialog> {
                       label: const Text('Reintentar'),
                     ),
                   ] else if (data != null) ...[
-                    _field(
-                      data.pageCountSource == EpubPageCountSource.pageList
-                          ? 'Páginas referenciadas'
-                          : 'Páginas',
-                      data.pageCount?.toString() ?? 'No indicado en el EPUB',
-                    ),
+                    _field(switch (data.pageCountSource) {
+                      EpubPageCountSource.pageList => 'Páginas referenciadas',
+                      EpubPageCountSource.estimate => 'Páginas estimadas',
+                      _ => 'Páginas',
+                    }, data.pageCount?.toString() ?? 'No indicado en el EPUB'),
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
-                      child: Text(
-                        data.pageCountSource == EpubPageCountSource.pageList
-                            ? 'Recuento de las páginas incluidas en el índice de páginas del EPUB.'
-                            : 'Las páginas del lector pueden variar según la pantalla y el tamaño de letra.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
+                      child: Text(switch (data.pageCountSource) {
+                        EpubPageCountSource.pageList =>
+                          'Recuento de las páginas incluidas en el índice de páginas del EPUB.',
+                        EpubPageCountSource.estimate =>
+                          'El EPUB no indica la paginación. Se estiman 250 palabras por página.',
+                        _ =>
+                          'Las páginas del lector pueden variar según la pantalla y el tamaño de letra.',
+                      }, style: Theme.of(context).textTheme.bodySmall),
                     ),
                     if (data.contributors.isNotEmpty)
                       _field('Colaboradores', data.contributors.join(', ')),

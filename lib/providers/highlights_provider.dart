@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/supabase_client_provider.dart';
 import '../models/highlight.dart';
+import 'library_provider.dart';
 
 class HighlightsState {
   final List<Highlight> highlights;
@@ -102,6 +103,7 @@ class HighlightsNotifier extends StateNotifier<HighlightsState> {
       'note': note,
     });
 
+    _ref.invalidate(highlightCountsProvider);
     await fetchHighlights();
   }
 
@@ -115,6 +117,7 @@ class HighlightsNotifier extends StateNotifier<HighlightsState> {
         .delete()
         .eq('id', highlightId)
         .eq('user_id', userId);
+    _ref.invalidate(highlightCountsProvider);
     if (bookId == null) {
       await fetchHighlightsWithBooks();
     } else {

@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:xml/xml.dart';
 
@@ -18,13 +19,19 @@ class EpubMetadataService {
   final SupabaseClient client;
   final CacheService _cache;
 
-  Future<EpubMetadata> load(Book book) async {
+  Future<EpubMetadata> load(Book book) async =>
+      (await _load(book, download: true))!;
+
+  Future<EpubMetadata?> loadCached(Book book) => _load(book, download: false);
+
+  Future<EpubMetadata?> _load(Book book, {required bool download}) async {
     final user = client.auth.currentUser;
     if (user == null || user.id != book.userId) {
       throw StateError('Inicia sesión de nuevo para consultar este libro.');
     }
     var path = await _cache.getCachedEpubPath(book.id);
     if (path == null) {
+      if (!download) return null;
       final filePath = book.filePath;
       if (filePath == null) {
         throw StateError('El archivo EPUB ya no está disponible.');
@@ -35,11 +42,27 @@ class EpubMetadataService {
       path = await _cache.downloadAndCache(book.id, url);
     }
     final epubPath = path;
-    return Isolate.run(() => parse(File(epubPath).readAsBytesSync()));
+    final metadata = await Isolate.run(
+      () => parse(File(epubPath).readAsBytesSync()),
+    );
+    await rememberPages(book.id, metadata);
+    return metadata;
   }
 
-  static EpubMetadata parse(List<int> bytes) {
-    final archive = ZipDecoder().decodeBytes(bytes);
+  static Future<void> rememberPages(
+    String bookId,
+    EpubMetadata metadata,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('library.pages.$bookId', metadata.pageCount ?? 0);
+    } catch (_) {}
+  }
+
+  static EpubMetadata parse(List<int> bytes) =>
+      parseArchive(ZipDecoder().decodeBytes(bytes), bytes.length);
+
+  static EpubMetadata parseArchive(Archive archive, int fileSize) {
     XmlDocument readXml(String path) {
       final file = archive.findFile(path);
       if (file == null || !file.isFile) {
@@ -169,6 +192,10 @@ class EpubMetadataService {
         }
       }
     }
+    if (pageCount == null) {
+      pageCount = _estimatePages(archive, package, packagePath);
+      if (pageCount != null) pageSource = EpubPageCountSource.estimate;
+    }
     final contributors = elements
         .where((element) => element.localName == 'contributor')
         .map((element) {
@@ -214,8 +241,50 @@ class EpubMetadataService {
       pageCount: pageCount,
       pageCountSource: pageSource,
       series: metaValue('calibre:series') ?? metaValue('belongs-to-collection'),
-      fileSize: bytes.length,
+      fileSize: fileSize,
     );
+  }
+
+  static int? _estimatePages(
+    Archive archive,
+    XmlDocument package,
+    String path,
+  ) {
+    final items = <String, String>{};
+    for (final item in package.descendants.whereType<XmlElement>()) {
+      if (item.localName != 'item') continue;
+      final id = item.getAttribute('id');
+      final href = item.getAttribute('href');
+      if (id != null && href != null) items[id] = href;
+    }
+    final tags = RegExp(r'<[^>]+>');
+    final word = RegExp(r'\S+');
+    final body = RegExp(
+      r'<body\b[^>]*>(.*?)</body\s*>',
+      caseSensitive: false,
+      dotAll: true,
+    );
+    var words = 0;
+    for (final ref in package.descendants.whereType<XmlElement>()) {
+      if (ref.localName != 'itemref' || ref.getAttribute('linear') == 'no') {
+        continue;
+      }
+      final href = items[ref.getAttribute('idref')];
+      if (href == null) continue;
+      try {
+        final chapter = Uri.decodeComponent(Uri.parse(path).resolve(href).path);
+        final file = archive.findFile(chapter);
+        if (file == null || !file.isFile) continue;
+        final html = utf8.decode(file.content, allowMalformed: true);
+        final text = body.firstMatch(html)?.group(1);
+        if (text != null) {
+          words += word.allMatches(text.replaceAll(tags, ' ')).length;
+        }
+      } on FormatException {
+        continue;
+      }
+    }
+    return words == 0 ? null : (words / 250).ceil();
   }
 
   static int? _positiveInt(String? value) {

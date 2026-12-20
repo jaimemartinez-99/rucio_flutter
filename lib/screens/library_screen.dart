@@ -10,7 +10,10 @@ import '../providers/app_update_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/book_progresses_provider.dart';
 import '../providers/books_provider.dart';
+import '../providers/library_provider.dart';
 import '../widgets/book_card.dart';
+import '../widgets/bookshelf.dart';
+import '../widgets/library_toolbar.dart';
 import '../widgets/rucio_loading.dart';
 import '../widgets/book_info_dialog.dart';
 import '../widgets/app_update_dialog.dart';
@@ -77,7 +80,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   Future<void> _onRefresh() async {
     await ref.read(booksProvider.notifier).fetchBooks();
+    if (!mounted) return;
     ref.invalidate(bookProgressesProvider);
+    ref.invalidate(highlightCountsProvider);
   }
 
   void _onSearchChanged(String query) {
@@ -142,6 +147,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         context: context,
         builder: (context) => BookInfoDialog(book: book),
       );
+      if (mounted) ref.invalidate(shelfPagesProvider);
       return;
     }
 
@@ -205,11 +211,28 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     });
 
     final state = ref.watch(booksProvider);
-    final filtered = ref.read(booksProvider.notifier).filteredBooks;
+    final options = ref.watch(libraryOptionsProvider);
+    ref.listen(libraryOptionsProvider, (_, _) {
+      if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    });
+    final highlights = options.sort == LibrarySort.highlights
+        ? ref.watch(highlightCountsProvider)
+        : null;
+    final counts = highlights?.valueOrNull;
+    final pages = options.shelves
+        ? ref.watch(shelfPagesProvider).counts
+        : const <String, int>{};
+    final filtered = options.ordered(
+      ref.read(booksProvider.notifier).filteredBooks,
+      counts ?? {},
+    );
     final progressMap = ref.watch(bookProgressesProvider).valueOrNull ?? {};
 
     return Scaffold(
+      endDrawer: const LibrarySettingsDrawer(),
+      endDrawerEnableOpenDragGesture: false,
       appBar: AppBar(
+        automaticallyImplyActions: false,
         backgroundColor: Theme.of(context).colorScheme.surface,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
@@ -218,33 +241,50 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           preferredSize: const Size.fromHeight(68),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: TextField(
-              controller: _searchController,
-              onChanged: _onSearchChanged,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: 'Buscar por título o autor',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: state.searchQuery.isEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.explore_outlined),
-                        tooltip: 'Descubrir',
-                        onPressed: () => context.push('/discover'),
-                      )
-                    : IconButton(
-                        tooltip: 'Limpiar búsqueda',
-                        icon: const Icon(Icons.close),
-                        onPressed: () {
-                          _searchController.clear();
-                          _onSearchChanged('');
-                        },
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: _onSearchChanged,
+                    textInputAction: TextInputAction.search,
+                    decoration: InputDecoration(
+                      hintText: 'Buscar por título o autor',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: state.searchQuery.isEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.explore_outlined),
+                              tooltip: 'Descubrir',
+                              onPressed: () => context.push('/discover'),
+                            )
+                          : IconButton(
+                              tooltip: 'Limpiar búsqueda',
+                              icon: const Icon(Icons.close),
+                              onPressed: () {
+                                _searchController.clear();
+                                _onSearchChanged('');
+                              },
+                            ),
+                      filled: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
                       ),
-                filled: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Configurar biblioteca',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () {
+                      FocusScope.of(context).unfocus();
+                      Scaffold.of(context).openEndDrawer();
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -303,37 +343,71 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ],
               ),
             )
-          : RefreshIndicator(
-              onRefresh: _onRefresh,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final crossAxisCount = constraints.maxWidth > 900
-                      ? 4
-                      : constraints.maxWidth > 600
-                      ? 3
-                      : 2;
-                  return GridView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.all(8),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: crossAxisCount,
-                      childAspectRatio: 0.6,
-                      crossAxisSpacing: 8,
-                      mainAxisSpacing: 8,
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final columns = options.gridColumns(width);
+                final cellWidth = (width - 16 - (columns - 1) * 8) / columns;
+                final scale = MediaQuery.textScalerOf(context);
+                return Column(
+                  children: [
+                    if (highlights?.isLoading ?? false)
+                      const LinearProgressIndicator(minHeight: 2),
+                    if (highlights?.hasError ?? false)
+                      TextButton.icon(
+                        onPressed: () =>
+                            ref.invalidate(highlightCountsProvider),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text(
+                          'No se pudieron contar los highlights. Reintentar',
+                        ),
+                      ),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _onRefresh,
+                        child: options.shelves
+                            ? Bookshelf(
+                                books: filtered,
+                                pages: pages,
+                                progress: progressMap,
+                                counts: counts,
+                                controller: _scrollController,
+                                onManage: _manageBook,
+                              )
+                            : GridView.builder(
+                                controller: _scrollController,
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: columns,
+                                      mainAxisExtent:
+                                          cellWidth * 1.28 +
+                                          36 +
+                                          scale.scale(14) * 3 +
+                                          scale.scale(12) * 1.5,
+                                      crossAxisSpacing: 8,
+                                      mainAxisSpacing: 8,
+                                    ),
+                                itemCount: filtered.length,
+                                itemBuilder: (context, index) {
+                                  final book = filtered[index];
+                                  return BookCard(
+                                    key: ValueKey(book.id),
+                                    book: book,
+                                    progress: progressMap[book.id] ?? 0,
+                                    highlightCount: counts == null
+                                        ? null
+                                        : counts[book.id] ?? 0,
+                                    onLongPress: () => _manageBook(book),
+                                  );
+                                },
+                              ),
+                      ),
                     ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, index) {
-                      final book = filtered[index];
-                      return BookCard(
-                        key: ValueKey(book.id),
-                        book: book,
-                        progress: progressMap[book.id] ?? 0,
-                        onLongPress: () => _manageBook(book),
-                      );
-                    },
-                  );
-                },
-              ),
+                  ],
+                );
+              },
             ),
       floatingActionButton: FloatingActionButton(
         onPressed: () async {

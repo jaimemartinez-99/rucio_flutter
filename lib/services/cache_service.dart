@@ -21,7 +21,18 @@ class CacheService {
     return await file.exists() ? file.path : null;
   }
 
-  Future<String> downloadAndCache(String bookId, String signedUrl) async {
+  static final _downloads = <String, Future<String>>{};
+
+  Future<String> downloadAndCache(String bookId, String signedUrl) {
+    return _downloads.putIfAbsent(
+      bookId,
+      () => _download(bookId, signedUrl).whenComplete(() {
+        _downloads.remove(bookId);
+      }),
+    );
+  }
+
+  Future<String> _download(String bookId, String signedUrl) async {
     final directory = await _cacheDirectory;
     final target = File('${directory.path}/$bookId.epub');
     final partial = File('${target.path}.part');

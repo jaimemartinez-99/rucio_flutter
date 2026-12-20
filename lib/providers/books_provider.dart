@@ -11,6 +11,8 @@ import 'package:xml/xml.dart';
 
 import '../config/supabase_client_provider.dart';
 import '../models/book.dart';
+import '../models/epub_metadata.dart';
+import '../services/epub_metadata_service.dart';
 import 'auth_provider.dart';
 
 class BooksState {
@@ -141,6 +143,9 @@ class BooksNotifier extends StateNotifier<BooksState> {
     };
 
     final row = await db.from('books').insert(dbRow).select('id').single();
+    if (metadata['details'] case final EpubMetadata details) {
+      await EpubMetadataService.rememberPages(row['id'] as String, details);
+    }
     if (mounted) await fetchBooks();
     return row['id'] as String;
   }
@@ -177,8 +182,8 @@ class BooksNotifier extends StateNotifier<BooksState> {
     await fetchBooks();
   }
 
-  static Map<String, String?> _parseEpubMetadata(Uint8List bytes) {
-    final result = <String, String?>{'title': null, 'author': null, 'cover': null};
+  static Map<String, Object?> _parseEpubMetadata(Uint8List bytes) {
+    final result = <String, Object?>{};
 
     try {
       final archive = ZipDecoder().decodeBytes(bytes);
@@ -262,6 +267,7 @@ class BooksNotifier extends StateNotifier<BooksState> {
           break;
         }
       }
+      result['details'] = EpubMetadataService.parseArchive(archive, bytes.length);
     } catch (_) {}
 
     return result;

@@ -8,6 +8,7 @@ import 'package:rucio_flutter/services/epub_metadata_service.dart';
 List<int> epub({
   String metadata = '',
   String manifest = '',
+  String spine = '',
   Map<String, String> files = const {},
 }) {
   final archive = Archive();
@@ -16,7 +17,7 @@ List<int> epub({
         '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/package.opf"/></rootfiles></container>',
     'OPS/package.opf':
         '''<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf" version="3.0">
-      <metadata>$metadata</metadata><manifest>$manifest</manifest></package>''',
+      <metadata>$metadata</metadata><manifest>$manifest</manifest><spine>$spine</spine></package>''',
     ...files,
   };
   for (final entry in sources.entries) {
@@ -27,6 +28,20 @@ List<int> epub({
 }
 
 void main() {
+  test('Estimates only linear chapter text when pagination is absent', () {
+    final chapter =
+        '<html><head><title>Title</title></head><body><p>${List.filled(500, "word").join(" ")}</p></body></html>';
+    final metadata = EpubMetadataService.parse(
+      epub(
+        manifest: '<item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>',
+        spine: '<itemref idref="a"/><itemref idref="b" linear="no"/>',
+        files: {'OPS/a.xhtml': chapter, 'OPS/b.xhtml': chapter},
+      ),
+    );
+    expect(metadata.pageCount, 2);
+    expect(metadata.pageCountSource, EpubPageCountSource.estimate);
+  });
+
   test(
     'Reads namespaced metadata, Calibre pages and a plain text synopsis',
     () {

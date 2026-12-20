@@ -1,12 +1,19 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rucio_flutter/models/book.dart';
+import 'package:rucio_flutter/models/epub_metadata.dart';
 import 'package:rucio_flutter/providers/auth_provider.dart';
 import 'package:rucio_flutter/providers/book_progresses_provider.dart';
 import 'package:rucio_flutter/providers/books_provider.dart';
+import 'package:rucio_flutter/providers/library_provider.dart';
 import 'package:rucio_flutter/screens/library_screen.dart';
+import 'package:rucio_flutter/services/epub_metadata_service.dart';
+import 'package:rucio_flutter/widgets/book_card.dart';
+import 'package:rucio_flutter/widgets/bookshelf.dart';
 import 'package:rucio_flutter/widgets/rucio_loading.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _Auth extends StateNotifier<AppAuthState> implements AuthNotifier {
@@ -36,7 +43,7 @@ class _Books extends BooksNotifier {
     state = const BooksState(isLoading: true);
   }
 
-  void loaded(int count) {
+  void loaded(int count, {bool files = false}) {
     state = BooksState(
       books: List.generate(
         count,
@@ -44,6 +51,8 @@ class _Books extends BooksNotifier {
           id: '$i',
           userId: 'user',
           title: 'Libro $i',
+          author: 'Autor $i',
+          filePath: files ? 'user/$i.epub' : null,
           createdAt: DateTime(2026),
         ),
       ),
@@ -51,7 +60,320 @@ class _Books extends BooksNotifier {
   }
 }
 
+class _Metadata implements EpubMetadataService {
+  final cachedChecks = <String>[];
+  final downloads = <String>[];
+
+  @override
+  Future<EpubMetadata?> loadCached(Book book) async {
+    cachedChecks.add(book.id);
+    return book.id == '1' ? const EpubMetadata(pageCount: 150) : null;
+  }
+
+  @override
+  Future<EpubMetadata> load(Book book) async {
+    downloads.add(book.id);
+    return const EpubMetadata(pageCount: 420);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  Future<void> openSettings(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('Configurar biblioteca'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closeSettings(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('Cerrar ajustes'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'Spines turn face out on their own shelf without moving books between rows',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final books = List.generate(
+        12,
+        (i) => Book(
+          id: '$i',
+          title: 'Libro $i',
+          author: 'Autor',
+          userId: 'user',
+          createdAt: DateTime(2026),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Bookshelf(
+              books: books,
+              pages: const {},
+              progress: const {},
+              counts: null,
+              controller: controller,
+              onManage: (_) {},
+            ),
+          ),
+        ),
+      );
+      final rotation = find.ancestor(
+        of: find.text('Libro 1'),
+        matching: find.byType(RotatedBox),
+      );
+      expect(tester.widget<RotatedBox>(rotation).quarterTurns, 3);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      final nextBook = find.byKey(const ValueKey('11'));
+      final nextRow = tester.getRect(nextBook);
+      final original = tester.getRect(find.byKey(const ValueKey('1')));
+      expect(find.byType(BookCover), findsNothing);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('0'))).width,
+        original.width,
+      );
+      expect(nextRow.width, original.width);
+      expect(nextRow.top, greaterThan(original.bottom));
+      for (final i in [0, 1, 10, 8, 2, 1]) {
+        final item = find.byKey(ValueKey('$i'));
+        final pointer = tester.getCenter(item);
+        await mouse.moveTo(pointer);
+        await tester.pumpAndSettle();
+        expect(find.text('Libro $i · Autor'), findsNothing);
+        final front = find.descendant(
+          of: item,
+          matching: find.byType(BookCover),
+        );
+        expect(tester.widget<BookCover>(front).fit, BoxFit.contain);
+        expect(find.byType(BookCover), findsOneWidget);
+        final rect = tester.getRect(item);
+        expect(rect.contains(pointer), isTrue);
+        expect(rect.width, greaterThan(original.width * 1.8));
+        expect(rect.bottom, original.bottom);
+        expect(rect.right, lessThanOrEqualTo(780.001));
+        expect(tester.getRect(nextBook), nextRow);
+      }
+      for (final i in [2, 3, 4, 5, 6, 7, 8, 9]) {
+        await mouse.moveTo(tester.getCenter(find.byKey(ValueKey('$i'))));
+        await tester.pump(const Duration(milliseconds: 32));
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('9')),
+          matching: find.byType(BookCover),
+        ),
+        findsOneWidget,
+      );
+      await mouse.moveTo(nextRow.center);
+      await tester.pumpAndSettle();
+      expect(find.byType(BookCover), findsOneWidget);
+      expect(tester.getRect(nextBook).width, greaterThan(nextRow.width));
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(find.byType(BookCover), findsNothing);
+      expect(tester.getRect(nextBook), nextRow);
+      expect(tester.getRect(find.byKey(const ValueKey('1'))), original);
+    },
+  );
+
+  testWidgets(
+    'Restores the layout and downloads only missing books on request',
+    (tester) async {
+      final options = LibraryOptionsNotifier();
+      await options.update(shelves: true, sort: LibrarySort.author, columns: 5);
+      options.dispose();
+      await EpubMetadataService.rememberPages(
+        '0',
+        const EpubMetadata(pageCount: 78),
+      );
+      final auth = _Auth()..ready();
+      final metadata = _Metadata();
+      late _Books books;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authProvider.overrideWith((ref) => auth),
+            booksProvider.overrideWith((ref) => books = _Books(ref)),
+            bookProgressesProvider.overrideWith((ref) async => {}),
+            epubMetadataServiceProvider.overrideWithValue(metadata),
+          ],
+          child: const MaterialApp(home: LibraryScreen()),
+        ),
+      );
+      await tester.pump();
+      books.loaded(3, files: true);
+      await tester.pumpAndSettle();
+      Bookshelf shelf() => tester.widget<Bookshelf>(find.byType(Bookshelf));
+      expect(shelf().pages, {'0': 78, '1': 150});
+      expect(metadata.cachedChecks, ['1', '2']);
+      expect(metadata.downloads, isEmpty);
+      await openSettings(tester);
+      expect(find.text('Autor'), findsOneWidget);
+      expect(find.text('Ascendente'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.cloud_download_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(metadata.downloads, isEmpty);
+      await tester.tap(find.byIcon(Icons.cloud_download_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Descargar'));
+      await tester.pumpAndSettle();
+      expect(metadata.downloads, ['2']);
+      expect(shelf().pages, {'0': 78, '1': 150, '2': 420});
+      expect(find.byIcon(Icons.cloud_download_outlined), findsNothing);
+      await tester.tap(find.byIcon(Icons.grid_view_rounded));
+      await tester.pumpAndSettle();
+      await closeSettings(tester);
+      final layout =
+          tester.widget<GridView>(find.byType(GridView)).gridDelegate
+              as SliverGridDelegateWithFixedCrossAxisCount;
+      expect(layout.crossAxisCount, 5);
+    },
+  );
+
+  test(
+    'Sorts Spanish titles, authors and highlight totals without changing the source',
+    () {
+      Book book(String id, String? author) => Book(
+        id: id,
+        title: id,
+        userId: 'user',
+        author: author,
+        createdAt: DateTime(2026),
+      );
+      final books = [
+        book('Ñandú', null),
+        book('Oro', 'Ángel'),
+        book('Nube', 'Zoe'),
+        book('árbol', 'Elena'),
+      ];
+      List<String> sorted(LibrarySort sort, bool ascending) => LibraryOptions(
+        sort: sort,
+        ascending: ascending,
+      ).ordered(books, {'Nube': 10, 'Oro': 3}).map((b) => b.id).toList();
+      expect(sorted(LibrarySort.title, true), [
+        'árbol',
+        'Nube',
+        'Ñandú',
+        'Oro',
+      ]);
+      expect(sorted(LibrarySort.author, false), [
+        'Nube',
+        'árbol',
+        'Oro',
+        'Ñandú',
+      ]);
+      expect(sorted(LibrarySort.highlights, false), [
+        'Nube',
+        'Oro',
+        'árbol',
+        'Ñandú',
+      ]);
+      expect(sorted(LibrarySort.highlights, true), [
+        'árbol',
+        'Ñandú',
+        'Oro',
+        'Nube',
+      ]);
+      expect(books.first.title, 'Ñandú');
+    },
+  );
+
+  for (final width in [320.0, 390.0, 1200.0]) {
+    testWidgets(
+      'Switches layouts, changes density and sorts highlights at $width',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 840);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        SharedPreferences.setMockInitialValues({
+          'library.pages.1': 40,
+          'library.pages.2': 850,
+        });
+        final auth = _Auth()..ready();
+        late _Books books;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authProvider.overrideWith((ref) => auth),
+              booksProvider.overrideWith((ref) => books = _Books(ref)),
+              bookProgressesProvider.overrideWith((ref) async => {'1': 42.0}),
+              highlightCountsProvider.overrideWith(
+                (ref) async => {'4': 13, '2': 8},
+              ),
+            ],
+            child: const MaterialApp(home: LibraryScreen()),
+          ),
+        );
+        await tester.pump();
+        books.loaded(9);
+        await tester.pumpAndSettle();
+        int columns() =>
+            (tester.widget<GridView>(find.byType(GridView)).gridDelegate
+                    as SliverGridDelegateWithFixedCrossAxisCount)
+                .crossAxisCount;
+        final initial = columns();
+        expect(find.byIcon(Icons.shelves), findsNothing);
+        expect(find.byType(Slider), findsNothing);
+        await openSettings(tester);
+        await tester.drag(find.byType(Slider), Offset(width, 0));
+        await tester.pumpAndSettle();
+        expect(columns(), greaterThan(initial));
+        await tester.tap(find.text('Auto'));
+        await tester.pumpAndSettle();
+        expect(columns(), initial);
+        await tester.tap(find.byIcon(Icons.shelves));
+        await tester.pumpAndSettle();
+        await closeSettings(tester);
+        expect(find.byType(Bookshelf), findsOneWidget);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('2'))).width,
+          greaterThan(tester.getSize(find.byKey(const ValueKey('1'))).width),
+        );
+        await tester.longPress(find.byKey(const ValueKey('1')));
+        await tester.pumpAndSettle();
+        expect(find.text('Información del libro'), findsOneWidget);
+        await tester.tapAt(const Offset(20, 20));
+        await tester.pumpAndSettle();
+        await openSettings(tester);
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Highlights'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<Bookshelf>(find.byType(Bookshelf)).books.first.id,
+          '4',
+        );
+        expect(find.text('13'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.grid_view_rounded));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<BookCard>(find.byType(BookCard).first).highlightCount,
+          13,
+        );
+        await tester.tap(find.text('Descendente'));
+        await tester.pumpAndSettle();
+        await closeSettings(tester);
+        expect(
+          tester.widget<BookCard>(find.byType(BookCard).first).highlightCount,
+          0,
+        );
+        await tester.enterText(find.byType(TextField), 'Autor 4');
+        await tester.pumpAndSettle();
+        expect(find.byType(BookCard), findsOneWidget);
+        expect(find.text('Libro 4'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'Library waits for auth and books and keeps the header color while scrolling',
     (tester) async {

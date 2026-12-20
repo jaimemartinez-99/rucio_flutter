@@ -1,4 +1,4 @@
-enum EpubPageCountSource { metadata, pageList }
+enum EpubPageCountSource { metadata, pageList, estimate }
 
 class EpubMetadata {
   const EpubMetadata({
