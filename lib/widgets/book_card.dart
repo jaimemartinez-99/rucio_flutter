@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/book.dart';
+import 'book_progress_bar.dart';
 import 'rucio_loading.dart';
 
 class BookCard extends StatelessWidget {
@@ -34,6 +35,7 @@ class BookCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap ?? () => context.go('/reader/${book.id}'),
         onLongPress: onLongPress,
+        onSecondaryTap: onLongPress,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -87,9 +89,9 @@ class BookCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(2),
-                    child: LinearProgressIndicator(
-                      value: progress.clamp(0, 100) / 100,
-                      minHeight: 3,
+                    child: BookProgressBar(
+                      percentage: progress,
+                      completed: book.isCompleted,
                     ),
                   ),
                 ],

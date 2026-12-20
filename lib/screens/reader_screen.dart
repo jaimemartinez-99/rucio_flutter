@@ -21,6 +21,7 @@ import '../services/reader_webview.dart';
 import '../services/vocablingo_service.dart';
 import '../services/google_tts_service.dart';
 import '../widgets/audiorucio_player.dart';
+import '../widgets/book_progress_bar.dart';
 import '../widgets/claude_chat_sheet.dart';
 import '../widgets/epub_footnote_dialog.dart';
 import '../widgets/highlight_type_picker.dart';
@@ -814,6 +815,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final completed = _readerContent?.book?.isCompleted ?? false;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isMobile = screenWidth < 600;
     return Focus(
@@ -854,7 +856,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                           ValueListenableBuilder<double>(
                             valueListenable: _percentage,
                             builder: (context, value, _) => Text(
-                              '${value.toStringAsFixed(0)}% leído',
+                              completed
+                                  ? '100% leído'
+                                  : '${value.toStringAsFixed(0)}% leído',
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
                           ),
@@ -971,9 +975,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   ),
                   child: ValueListenableBuilder<double>(
                     valueListenable: _percentage,
-                    builder: (_, value, _) => LinearProgressIndicator(
-                      value: value / 100,
-                      minHeight: 3,
+                    builder: (_, value, _) => BookProgressBar(
+                      percentage: value,
+                      completed: completed,
                     ),
                   ),
                 ),

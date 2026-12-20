@@ -17,6 +17,7 @@ import 'package:rucio_flutter/screens/library_screen.dart';
 import 'package:rucio_flutter/services/app_update_service.dart';
 import 'package:rucio_flutter/services/epub_metadata_service.dart';
 import 'package:rucio_flutter/widgets/book_card.dart';
+import 'package:rucio_flutter/widgets/book_progress_bar.dart';
 import 'package:rucio_flutter/widgets/bookshelf.dart';
 import 'package:rucio_flutter/widgets/rucio_loading.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -64,6 +65,14 @@ class _Books extends BooksNotifier {
   @override
   Future<void> fetchBooks() async {
     state = const BooksState(isLoading: true);
+  }
+
+  bool failCompletion = false;
+
+  @override
+  Future<void> setCompleted(Book book, bool completed) async {
+    if (failCompletion) throw StateError('offline');
+    state = state.withCompletion(book.id, completed);
   }
 
   void loaded(int count, {bool files = false}) {
@@ -148,6 +157,102 @@ void main() {
   }, skip: !Platform.isWindows);
 
   for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+    for (final shelves in [false, true]) {
+      testWidgets('Completion and undo with $kind, shelves=$shelves', (
+        tester,
+      ) async {
+        SharedPreferences.setMockInitialValues({'library.shelves': shelves});
+        final auth = _Auth()..ready();
+        late _Books books;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authProvider.overrideWith((ref) => auth),
+              updateServiceProvider.overrideWithValue(_Updates()),
+              booksProvider.overrideWith((ref) => books = _Books(ref)),
+              bookProgressesProvider.overrideWith((ref) async => {'0': 42.0}),
+            ],
+            child: const MaterialApp(home: LibraryScreen()),
+          ),
+        );
+        await tester.pump();
+        books.loaded(2);
+        await tester.pumpAndSettle();
+        final book = find.byKey(const ValueKey('0'));
+        final container = ProviderScope.containerOf(tester.element(book));
+        final pages = shelves
+            ? container.read(shelfPagesProvider.notifier)
+            : null;
+        final before = container.read(booksProvider).books[1];
+
+        Future<void> choose(String label) async {
+          if (kind == PointerDeviceKind.mouse) {
+            await tester.tap(book, kind: kind, buttons: kSecondaryMouseButton);
+          } else {
+            await tester.longPress(book);
+          }
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+
+        void checkProgress(bool completed) {
+          final current = container.read(booksProvider).books;
+          expect(Book.fromJson(current[0].toJson()).isCompleted, completed);
+          expect(current[1], same(before));
+          if (shelves) {
+            expect(container.read(shelfPagesProvider.notifier), same(pages));
+            final bar = tester.widget<FractionallySizedBox>(
+              find.descendant(
+                of: book,
+                matching: find.byType(FractionallySizedBox),
+              ),
+            );
+            expect(bar.widthFactor, completed ? 1 : .42);
+            expect(
+              (bar.child as ColoredBox).color,
+              completed ? completedBookColor : isNot(completedBookColor),
+            );
+          } else {
+            final bar = tester.widget<LinearProgressIndicator>(
+              find.descendant(
+                of: book,
+                matching: find.byType(LinearProgressIndicator),
+              ),
+            );
+            expect(bar.value, completed ? 1 : .42);
+            expect(bar.color, completed ? completedBookColor : isNull);
+          }
+        }
+
+        checkProgress(false);
+        await choose('Marcar como completado');
+        checkProgress(true);
+        await choose('Desmarcar como completado');
+        checkProgress(false);
+        if (shelves && kind == PointerDeviceKind.touch) {
+          final unread = find.byKey(const ValueKey('1'));
+          await tester.longPress(unread);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Marcar como completado'));
+          await tester.pumpAndSettle();
+          final bar = tester.widget<FractionallySizedBox>(
+            find.descendant(
+              of: unread,
+              matching: find.byType(FractionallySizedBox),
+            ),
+          );
+          expect(bar.widthFactor, 1);
+          expect((bar.child as ColoredBox).color, completedBookColor);
+        }
+        if (!shelves && kind == PointerDeviceKind.touch) {
+          books.failCompletion = true;
+          await choose('Marcar como completado');
+          checkProgress(false);
+          expect(find.textContaining('No se pudo guardar'), findsOneWidget);
+        }
+      });
+    }
     testWidgets(
       'Double tap toggles layouts and a single tap opens a book with $kind',
       (tester) async {

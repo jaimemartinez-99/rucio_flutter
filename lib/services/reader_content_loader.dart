@@ -51,7 +51,7 @@ class ReaderContentLoader {
           await database
               .from('books')
               .select(
-                'id,user_id,title,author,file_path,file_size,created_at,epub_deleted_at',
+                'id,user_id,title,author,file_path,file_size,created_at,epub_deleted_at,is_completed',
               )
               .eq('id', bookId)
               .eq('user_id', userId)

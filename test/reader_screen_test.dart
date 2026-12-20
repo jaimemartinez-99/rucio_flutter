@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:rucio_flutter/models/book.dart';
 import 'package:rucio_flutter/models/highlight.dart';
+import 'package:rucio_flutter/widgets/book_progress_bar.dart';
 import 'package:rucio_flutter/models/claude_reading_context.dart';
 import 'package:rucio_flutter/providers/claude_provider.dart';
 import 'package:rucio_flutter/providers/highlights_provider.dart';
@@ -93,9 +95,22 @@ class FakeReaderWebView implements ReaderWebView {
 }
 
 class FakeContentLoader implements ReaderContentLoader {
+  FakeContentLoader(this.completed);
+  final bool completed;
+
   @override
-  Future<ReaderContent> load(String bookId) async =>
-      const ReaderContent(html: '<script>var startup = {};</script>');
+  Future<ReaderContent> load(String bookId) async => ReaderContent(
+    html: '<script>var startup = {};</script>',
+    book: completed
+        ? Book(
+            id: bookId,
+            userId: 'user',
+            title: 'Libro',
+            createdAt: DateTime(2026),
+            isCompleted: true,
+          )
+        : null,
+  );
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -168,8 +183,9 @@ class RecordingClaude extends ClaudeNotifier {
 Future<RecordingHighlights> openReader(
   WidgetTester tester,
   FakeReaderWebView view,
-  Size size,
-) async {
+  Size size, {
+  bool completed = false,
+}) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -180,7 +196,9 @@ Future<RecordingHighlights> openReader(
     ProviderScope(
       overrides: [
         claudeServiceProvider.overrideWithValue(FakeClaudeService()),
-        readerContentLoaderProvider.overrideWithValue(FakeContentLoader()),
+        readerContentLoaderProvider.overrideWithValue(
+          FakeContentLoader(completed),
+        ),
         readerWebViewFactoryProvider.overrideWithValue(() => view),
         bookHighlightsProvider.overrideWith(
           (ref, bookId) => highlights = RecordingHighlights(ref),
@@ -199,6 +217,31 @@ Future<RecordingHighlights> openReader(
 }
 
 void main() {
+  testWidgets(
+    'Completed books keep the saved page and show a full green bar after relocation',
+    (tester) async {
+      final view = FakeReaderWebView();
+      await openReader(tester, view, const Size(390, 844), completed: true);
+      expect(view.loadedHtml, contains('"cfi":"saved"'));
+      view.events.add(
+        ReaderWebMessage(
+          'Relocated',
+          jsonEncode({'cfi': 'page', 'percentage': 12}),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('100% leído'), findsOneWidget);
+      final bar = tester.widget<LinearProgressIndicator>(
+        find.descendant(
+          of: find.byType(BookProgressBar),
+          matching: find.byType(LinearProgressIndicator),
+        ),
+      );
+      expect(bar.value, 1);
+      expect(bar.color, completedBookColor);
+    },
+  );
+
   for (final width in [390.0, 800.0, 1440.0]) {
     testWidgets(
       'Reader restores progress without rebuilding WebView at $width',

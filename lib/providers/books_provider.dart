@@ -26,6 +26,18 @@ class BooksState {
     this.searchQuery = '',
   });
 
+  BooksState withCompletion(String bookId, bool completed) {
+    return copyWith(
+      books: [
+        for (final item in books)
+          if (item.id == bookId)
+            item.copyWith(isCompleted: completed)
+          else
+            item,
+      ],
+    );
+  }
+
   BooksState copyWith({
     List<Book>? books,
     bool? isLoading,
@@ -125,7 +137,8 @@ class BooksNotifier extends StateNotifier<BooksState> {
 
     final fileName = fromCatalog ? "catalog-${metadata['digest']}.epub" : name;
     final storagePath = '$userId/$fileName';
-    if (fromCatalog && state.books.any((book) => book.filePath == storagePath)) {
+    if (fromCatalog &&
+        state.books.any((book) => book.filePath == storagePath)) {
       throw StateError('El libro ya está en tu biblioteca.');
     }
     final db = _db;
@@ -148,6 +161,22 @@ class BooksNotifier extends StateNotifier<BooksState> {
     }
     if (mounted) await fetchBooks();
     return row['id'] as String;
+  }
+
+  Future<void> setCompleted(Book book, bool completed) async {
+    final userId = _userId;
+    if (userId == null || userId != book.userId) {
+      throw StateError('Inicia sesión para modificar el libro.');
+    }
+    await _db
+        .from('books')
+        .update({'is_completed': completed})
+        .eq('id', book.id)
+        .eq('user_id', userId)
+        .select('id')
+        .single();
+    if (!mounted || userId != _userId) return;
+    state = state.withCompletion(book.id, completed);
   }
 
   Future<void> removeEpub(Book book) async {
@@ -211,9 +240,11 @@ class BooksNotifier extends StateNotifier<BooksState> {
                 doc.findAllElements('spine').isNotEmpty) {
               result['digest'] = sha256.convert(bytes).toString();
             }
-            result['title'] = _findElementText(metadata, 'dc:title') ??
+            result['title'] =
+                _findElementText(metadata, 'dc:title') ??
                 _findElementText(metadata, 'title');
-            result['author'] = _findElementText(metadata, 'dc:creator') ??
+            result['author'] =
+                _findElementText(metadata, 'dc:creator') ??
                 _findElementText(metadata, 'creator');
           }
 
@@ -243,7 +274,8 @@ class BooksNotifier extends StateNotifier<BooksState> {
             for (final item in doc.findAllElements('item')) {
               final mediaType = item.getAttribute('media-type') ?? '';
               if (mediaType.startsWith('image/') &&
-                  (item.getAttribute('id')?.toLowerCase().contains('cover') ?? false)) {
+                  (item.getAttribute('id')?.toLowerCase().contains('cover') ??
+                      false)) {
                 coverHref = item.getAttribute('href');
                 break;
               }
@@ -254,7 +286,8 @@ class BooksNotifier extends StateNotifier<BooksState> {
             final coverPath = opfDir + coverHref;
             for (final file in archive) {
               if (file.isFile &&
-                  file.name.replaceAll('\\', '/') == coverPath.replaceAll('\\', '/')) {
+                  file.name.replaceAll('\\', '/') ==
+                      coverPath.replaceAll('\\', '/')) {
                 final coverBytes = file.content as List<int>;
                 final ext = coverPath.split('.').last.toLowerCase();
                 final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
@@ -267,7 +300,10 @@ class BooksNotifier extends StateNotifier<BooksState> {
           break;
         }
       }
-      result['details'] = EpubMetadataService.parseArchive(archive, bytes.length);
+      result['details'] = EpubMetadataService.parseArchive(
+        archive,
+        bytes.length,
+      );
     } catch (_) {}
 
     return result;
@@ -291,8 +327,7 @@ class BooksNotifier extends StateNotifier<BooksState> {
   }
 }
 
-final booksProvider =
-    StateNotifierProvider<BooksNotifier, BooksState>((ref) {
+final booksProvider = StateNotifierProvider<BooksNotifier, BooksState>((ref) {
   ref.watch(authProvider.select((state) => state.user?.id));
   return BooksNotifier(ref);
 });

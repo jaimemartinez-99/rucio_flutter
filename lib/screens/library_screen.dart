@@ -12,6 +12,7 @@ import '../providers/book_progresses_provider.dart';
 import '../providers/books_provider.dart';
 import '../providers/library_provider.dart';
 import '../widgets/book_card.dart';
+import '../widgets/book_progress_bar.dart';
 import '../widgets/bookshelf.dart';
 import '../widgets/library_toolbar.dart';
 import '../widgets/rucio_loading.dart';
@@ -120,6 +121,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 Text(book.title, style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 8),
                 ListTile(
+                  leading: Icon(
+                    book.isCompleted
+                        ? Icons.check_circle
+                        : Icons.check_circle_outline,
+                    color: completedBookColor,
+                  ),
+                  title: Text(
+                    book.isCompleted
+                        ? 'Desmarcar como completado'
+                        : 'Marcar como completado',
+                  ),
+                  onTap: () =>
+                      Navigator.pop(sheetContext, _BookAction.toggleCompletion),
+                ),
+                ListTile(
                   leading: const Icon(Icons.info_outline),
                   title: const Text('Información del libro'),
                   subtitle: const Text(
@@ -158,6 +174,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
     if (action == null) return;
     if (!mounted) return;
+
+    if (action == _BookAction.toggleCompletion) {
+      try {
+        await ref
+            .read(booksProvider.notifier)
+            .setCompleted(book, !book.isCompleted);
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo guardar el estado del libro. Vuelve a intentarlo.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
 
     if (action == _BookAction.info) {
       await showDialog<void>(
@@ -439,7 +473,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 }
 
-enum _BookAction { info, removeEpub, deletePermanently }
+enum _BookAction { toggleCompletion, info, removeEpub, deletePermanently }
 
 class _RucioWordmark extends StatelessWidget {
   const _RucioWordmark();

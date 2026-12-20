@@ -8,6 +8,7 @@ class Book {
   final int? fileSize;
   final DateTime? epubDeletedAt;
   final DateTime createdAt;
+  final bool isCompleted;
 
   const Book({
     required this.id,
@@ -19,6 +20,7 @@ class Book {
     this.fileSize,
     this.epubDeletedAt,
     required this.createdAt,
+    this.isCompleted = false,
   });
 
   Book copyWith({
@@ -31,6 +33,7 @@ class Book {
     int? fileSize,
     DateTime? epubDeletedAt,
     DateTime? createdAt,
+    bool? isCompleted,
   }) {
     return Book(
       id: id ?? this.id,
@@ -42,6 +45,7 @@ class Book {
       fileSize: fileSize ?? this.fileSize,
       epubDeletedAt: epubDeletedAt ?? this.epubDeletedAt,
       createdAt: createdAt ?? this.createdAt,
+      isCompleted: isCompleted ?? this.isCompleted,
     );
   }
 
@@ -58,6 +62,7 @@ class Book {
           ? null
           : DateTime.parse(json['epub_deleted_at'] as String),
       createdAt: DateTime.parse(json['created_at'] as String),
+      isCompleted: json['is_completed'] as bool? ?? false,
     );
   }
 
@@ -72,6 +77,7 @@ class Book {
       'file_size': fileSize,
       'epub_deleted_at': epubDeletedAt?.toIso8601String(),
       'created_at': createdAt.toIso8601String(),
+      'is_completed': isCompleted,
     };
   }
 }

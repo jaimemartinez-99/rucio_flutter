@@ -250,6 +250,19 @@ class ShelfPagesNotifier extends StateNotifier<ShelfPages> {
 
 final shelfPagesProvider =
     StateNotifierProvider.autoDispose<ShelfPagesNotifier, ShelfPages>((ref) {
-      final books = ref.watch(booksProvider.select((state) => state.books));
-      return ShelfPagesNotifier(ref, books);
+      ref.listen(booksProvider.select((state) => state.books), (
+        previous,
+        next,
+      ) {
+        if (previous == null ||
+            previous.length != next.length ||
+            next.indexed.any(
+              (entry) =>
+                  previous[entry.$1].id != entry.$2.id ||
+                  previous[entry.$1].filePath != entry.$2.filePath,
+            )) {
+          ref.invalidateSelf();
+        }
+      });
+      return ShelfPagesNotifier(ref, ref.read(booksProvider).books);
     });

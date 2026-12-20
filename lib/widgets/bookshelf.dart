@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../models/book.dart';
 import 'book_card.dart';
+import 'book_progress_bar.dart';
 
 class Bookshelf extends StatelessWidget {
   const Bookshelf({
@@ -265,7 +266,10 @@ class _ShelfBook extends StatelessWidget {
       ?book.author,
       if (pages > 0) '≈ $pages págs.',
       if (count != null) '$count highlights',
-      if (progress > 0) '${progress.round()} % leído',
+      if (book.isCompleted)
+        'Completado, 100 % leído'
+      else if (progress > 0)
+        '${progress.round()} % leído',
     ].join(' · ');
     final expanded = volume.width + _ShelfLayout.extra;
     final spineWidth = math.max(1.0, volume.width - 2);
@@ -277,13 +281,26 @@ class _ShelfBook extends StatelessWidget {
           color: color,
           child: CustomPaint(
             foregroundPainter: const _Binding(true, 0),
-            child: BookCover(
-              book: book,
-              cacheWidth: 256,
-              placeholder: CustomPaint(
-                painter: const _CoverFrame(),
-                child: _Lettering(book: book, face: true),
-              ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                BookCover(
+                  book: book,
+                  cacheWidth: 256,
+                  placeholder: CustomPaint(
+                    painter: const _CoverFrame(),
+                    child: _Lettering(book: book, face: true),
+                  ),
+                ),
+                if (book.isCompleted)
+                  const Positioned(
+                    left: 4,
+                    right: 4,
+                    bottom: 4,
+                    height: 3,
+                    child: ColoredBox(color: completedBookColor),
+                  ),
+              ],
             ),
           ),
         ),
@@ -386,6 +403,7 @@ class _SpineState extends State<_Spine> {
       _snapshot.clear();
     } else if (widget.book.title != oldWidget.book.title ||
         widget.book.author != oldWidget.book.author ||
+        widget.book.isCompleted != oldWidget.book.isCompleted ||
         widget.progress != oldWidget.progress ||
         widget.count != oldWidget.count) {
       _snapshot.clear();
@@ -461,7 +479,7 @@ class _SpineState extends State<_Spine> {
                     ),
                   ),
                 ),
-              if (widget.progress > 0)
+              if (book.isCompleted || widget.progress > 0)
                 Positioned(
                   left: 4,
                   right: 4,
@@ -471,8 +489,14 @@ class _SpineState extends State<_Spine> {
                     color: Colors.black45,
                     child: FractionallySizedBox(
                       alignment: Alignment.centerLeft,
-                      widthFactor: widget.progress.clamp(0, 100) / 100,
-                      child: const ColoredBox(color: Color(0xffffc276)),
+                      widthFactor: book.isCompleted
+                          ? 1
+                          : widget.progress.clamp(0, 100) / 100,
+                      child: ColoredBox(
+                        color: book.isCompleted
+                            ? completedBookColor
+                            : const Color(0xffffc276),
+                      ),
                     ),
                   ),
                 ),
