@@ -15,7 +15,8 @@ abstract interface class CharacterStore {
   Future<void> cache(CharacterMap map);
   Future<Json> extract(Json input);
   Future<void> append(CharacterBlock block);
-  Future<void> move(String id, Offset point);
+  Future<void> saveVersion(CharacterVersion version);
+  Future<void> move(String id, Offset point, CharacterVersion? version);
 }
 
 final characterStoreProvider = Provider.autoDispose
@@ -76,7 +77,14 @@ class CharacterMapRepository implements CharacterStore {
         .select('person,x,y')
         .match(scope)
         .timeout(const Duration(seconds: 10));
+    final versions = await database
+        .from('character_versions')
+        .select('end_offset,title,whole_book,positions,created_at')
+        .match(scope)
+        .order('end_offset')
+        .timeout(const Duration(seconds: 10));
     return CharacterMap(
+      versions: versions.map(CharacterVersion.fromJson).toList(),
       blocks: rows.map(CharacterBlock.fromJson).toList(),
       positions: {
         for (final row in positions)
@@ -109,7 +117,28 @@ class CharacterMapRepository implements CharacterStore {
   }
 
   @override
-  Future<void> move(String id, Offset point) async {
+  Future<void> saveVersion(CharacterVersion version) async {
+    await database.from('character_versions').insert({
+      ...scope,
+      ...version.toJson(),
+    });
+  }
+
+  @override
+  Future<void> move(String id, Offset point, CharacterVersion? version) async {
+    if (version != null) {
+      await database
+          .from('character_versions')
+          .update({
+            'positions': {
+              ...version.positions.map((k, p) => MapEntry(k, [p.dx, p.dy])),
+              id: [point.dx, point.dy],
+            },
+          })
+          .match(scope)
+          .eq('end_offset', version.end);
+      return;
+    }
     await database.from('character_positions').upsert({
       ...scope,
       'person': id,

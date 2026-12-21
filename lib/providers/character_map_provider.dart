@@ -135,7 +135,7 @@ class CharacterMapController extends ChangeNotifier {
   Future<void> move(String id, Offset point) async {
     if (offline || running) return;
     try {
-      await store.move(id, point);
+      await store.move(id, point, null);
       map.positions[id] = point;
       await _cache();
     } catch (_) {

@@ -62,11 +62,52 @@ class CharacterBlock {
   };
 }
 
-class CharacterMap {
-  CharacterMap({List<CharacterBlock>? blocks, Map<String, Offset>? positions})
-    : blocks = blocks ?? [],
-      positions = positions ?? {};
+class CharacterVersion {
+  CharacterVersion(
+    this.end,
+    this.title,
+    this.whole,
+    this.positions,
+    this.created,
+  );
+  final int end;
+  final String title;
+  final bool whole;
+  final Map<String, Offset> positions;
+  final DateTime created;
 
+  factory CharacterVersion.fromJson(Json data) => CharacterVersion(
+    data['end_offset'],
+    data['title'],
+    data['whole_book'],
+    (data['positions'] as Json).map(
+      (id, p) => MapEntry(
+        id,
+        Offset((p[0] as num).toDouble(), (p[1] as num).toDouble()),
+      ),
+    ),
+    DateTime.parse(data['created_at']).toLocal(),
+  );
+
+  Json toJson() => {
+    'end_offset': end,
+    'title': title,
+    'whole_book': whole,
+    'created_at': created.toUtc().toIso8601String(),
+    'positions': positions.map((id, p) => MapEntry(id, [p.dx, p.dy])),
+  };
+}
+
+class CharacterMap {
+  CharacterMap({
+    List<CharacterBlock>? blocks,
+    Map<String, Offset>? positions,
+    List<CharacterVersion>? versions,
+  }) : versions = versions ?? [],
+       blocks = blocks ?? [],
+       positions = positions ?? {};
+
+  final List<CharacterVersion> versions;
   final List<CharacterBlock> blocks;
   final Map<String, Offset> positions;
   int get cursor => blocks.isEmpty ? 0 : blocks.last.end;
@@ -92,11 +133,16 @@ class CharacterMap {
   }
 
   Json toJson() => {
+    'versions': [for (final version in versions) version.toJson()],
     'blocks': [for (final b in blocks) b.toJson()],
     'positions': positions.map((id, p) => MapEntry(id, [p.dx, p.dy])),
   };
 
   factory CharacterMap.fromJson(Json json) => CharacterMap(
+    versions: (json['versions'] as List? ?? [])
+        .cast<Json>()
+        .map(CharacterVersion.fromJson)
+        .toList(),
     blocks: (json['blocks'] as List)
         .cast<Json>()
         .map(CharacterBlock.fromJson)

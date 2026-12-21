@@ -31,7 +31,12 @@ class MemoryStore implements CharacterStore {
   }
 
   @override
-  Future<void> move(String id, Offset point) async {
+  Future<void> saveVersion(CharacterVersion version) async {
+    saved.versions.add(version);
+  }
+
+  @override
+  Future<void> move(String id, Offset point, CharacterVersion? version) async {
     saved.positions[id] = point;
   }
 
