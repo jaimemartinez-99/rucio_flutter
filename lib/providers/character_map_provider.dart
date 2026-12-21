@@ -84,7 +84,10 @@ class CharacterMapController extends ChangeNotifier {
   String? error;
   String? warning;
   bool get rewound => map.cursor > (document?.text.length ?? 0);
-  double get estimate => pending.length * CharacterExtraction.cost(12000, 6144);
+  static final _maxCost = CharacterExtraction.cost(12000, 8192);
+  double get estimate => pending.isEmpty ? 0 : (pending.length + 2) * _maxCost;
+  double retryCost = 0;
+  int splits = 0;
   double get spent => map.blocks
       .where((b) => b.end <= visibleEnd)
       .fold<double>(0, (sum, b) => sum + (b.usage['usd'] ?? 0));
@@ -161,6 +164,9 @@ class CharacterMapController extends ChangeNotifier {
     error = null;
     completed = 0;
     total = pending.length;
+    final budget = estimate;
+    double used = 0;
+    splits = 0;
     _refresh();
     try {
       final processor = CharacterExtraction(
@@ -171,9 +177,45 @@ class CharacterMapController extends ChangeNotifier {
         final pieces = pending.first;
         final request = await doc.request(pieces, entries);
         if (stopping || _closed) break;
-        final response = await store.extract(request);
+        if (used + _maxCost > budget + 1e-10) {
+          throw StateError(
+            'Se alcanzó el presupuesto. Revisa el coste pendiente para continuar desde el último bloque guardado.',
+          );
+        }
+        final Json response;
+        try {
+          response = await store.extract(request);
+        } on FunctionException catch (e) {
+          final details = e.details;
+          final truncated =
+              e.status == 422 &&
+              details is Map &&
+              details['error'] == 'max_tokens';
+          if (!truncated && e.status != 413) rethrow;
+          if (truncated) {
+            final fee = CharacterExtraction.cost(
+              details['input'] as int,
+              details['output'] as int,
+            );
+            used += fee;
+            retryCost += fee;
+          }
+          final smaller = CharacterDocument.split(pieces);
+          if (smaller.isEmpty) rethrow;
+          pending.replaceRange(0, 1, smaller);
+          splits++;
+          total++;
+          _refresh();
+          continue;
+        }
         final block = await processor.validate(pieces, entries, response);
+        used += block.usage['usd'] as double;
+        if (retryCost > 0) {
+          block.usage['retry_usd'] = retryCost;
+          block.usage['usd'] += retryCost;
+        }
         await store.append(block);
+        retryCost = 0;
         map.blocks.add(block);
         entries = [...entries, ...block.entries];
         pending.removeAt(0);
@@ -222,8 +264,12 @@ class CharacterMapController extends ChangeNotifier {
       return switch (e.status) {
         401 => 'Tu sesión ha caducado.',
         429 => 'Límite diario de análisis alcanzado o libro no disponible.',
-        413 || 422 =>
-          'El fragmento excede la capacidad del modelo. Prueba con un tramo más corto.',
+        413 =>
+          'El bloque mínimo sigue sin caber. Se ha conservado el progreso anterior.',
+        422 =>
+          e.details is Map && e.details['error'] == 'refusal'
+              ? 'Claude rechazó este bloque. Se ha conservado el progreso anterior.'
+              : 'Claude no completó la respuesta. Puedes continuar desde el último bloque guardado.',
         _ => 'Claude no ha podido analizar este bloque. Puedes reintentarlo.',
       };
     }

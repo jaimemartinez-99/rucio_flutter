@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
-import { extract } from "./extract.ts";
+import { extract, TruncatedOutput } from "./extract.ts";
 
 const fail = (status: number, error: string) =>
   Response.json({ error }, { status });
@@ -23,8 +23,9 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => null);
   if (
     typeof body?.book !== "string" || !Array.isArray(body?.input?.passages) ||
-    !body.input.passages.length || JSON.stringify(body.input).length > 30000
+    !body.input.passages.length
   ) return fail(400, "input");
+  if (JSON.stringify(body.input).length > 30000) return fail(413, "size");
   const key = Deno.env.get("RUCIO_MAP_CLAUDE_KEY");
   if (!key) return fail(503, "key");
   const { data, error } = await client.schema("rucio").rpc(
@@ -37,6 +38,14 @@ Deno.serve(async (req) => {
     return Response.json(await extract(body.input, key));
   } catch (e) {
     const reason = e instanceof Error ? e.message : "";
+    if (e instanceof TruncatedOutput) {
+      return Response.json({
+        error: "max_tokens",
+        input: e.input,
+        output: e.output,
+      }, { status: 422 });
+    }
+    if (reason === "refusal") return fail(422, "refusal");
     if (reason === "size") return fail(413, "size");
     if (reason === "incomplete") return fail(422, "incomplete");
     return fail(502, "provider");

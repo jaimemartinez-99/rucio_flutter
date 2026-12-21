@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'package:rucio_flutter/models/character_map.dart';
 import 'package:rucio_flutter/providers/character_map_provider.dart';
 import 'package:rucio_flutter/services/character_map_repository.dart';
@@ -8,6 +9,8 @@ class MemoryStore implements CharacterStore {
   final saved = CharacterMap();
   bool disconnected = false;
   int calls = 0;
+  final failures = <FunctionException>[];
+  final texts = <String>[];
   bool failSecond = true;
   Json? local;
 
@@ -43,6 +46,8 @@ class MemoryStore implements CharacterStore {
   @override
   Future<Json> extract(Json input) async {
     calls++;
+    texts.add((input['passages'] as List).map((p) => p['text']).join());
+    if (failures.isNotEmpty) throw failures.removeAt(0);
     if (failSecond && calls == 2) throw Exception();
     return {
       'entries': [
@@ -94,6 +99,48 @@ CharacterSession session(String text) => (
 const sample = 'Luz, hermana de Pablo, se muda a Madrid.';
 
 void main() {
+  test(
+    'Full book splits a rejected input then a truncated response and reuses the saved prefix',
+    () async {
+      final source = sample + ' Al volver a casa. ' * 1400;
+      final store = MemoryStore()
+        ..failSecond = false
+        ..failures.addAll(const [
+          FunctionException(status: 413, details: {'error': 'size'}),
+          FunctionException(
+            status: 422,
+            details: {'error': 'max_tokens', 'input': 5300, 'output': 8192},
+          ),
+        ]);
+      final state = CharacterMapController(session(source), store);
+      await state.load(wholeBook: true);
+      final estimate = state.estimate;
+      await state.generate('Cumbres');
+      expect(state.error, isNull);
+      expect(store.texts.skip(2).join(), source);
+      expect(state.map.cursor, source.length);
+      expect(state.splits, 2);
+      expect(state.spent, lessThan(estimate));
+      expect(state.spent, greaterThan(.004));
+      expect(state.selected!.title, 'Cumbres');
+      final before = store.calls;
+      await state.load(wholeBook: true);
+      await state.generate();
+      expect(store.calls, before);
+    },
+  );
+  test('Refusals never cause automatic retries', () async {
+    final store = MemoryStore()
+      ..failures.add(
+        const FunctionException(status: 422, details: {'error': 'refusal'}),
+      );
+    final state = CharacterMapController(session(sample * 90), store);
+    await state.load();
+    await state.generate();
+    expect(store.calls, 1);
+    expect(state.error, contains('rechazó'));
+    expect(state.map.cursor, 0);
+  });
   test(
     'Named maps keep independent content, selection and pins with no extra calls',
     () async {

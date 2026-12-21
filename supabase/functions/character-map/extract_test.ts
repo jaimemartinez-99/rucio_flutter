@@ -1,4 +1,4 @@
-import { extract } from "./extract.ts";
+import { extract, TruncatedOutput } from "./extract.ts";
 
 Deno.test("count bounds prevent paid requests", async () => {
   let calls = 0;
@@ -18,6 +18,7 @@ Deno.test("schema and fixed model, no web, record actual usage", async () => {
     const body = JSON.parse(String(init?.body));
     if (
       body.tools || body.model !== "claude-haiku-5-5" ||
+      body.output_config.effort !== "low" ||
       body.output_config.format.type !== "json_schema"
     ) throw new Error();
     return Promise.resolve(
@@ -31,4 +32,32 @@ Deno.test("schema and fixed model, no web, record actual usage", async () => {
     );
   });
   if (result.usage.input !== 24 || result.entries.length) throw new Error();
+});
+Deno.test("distinguish truncated paid output from a refusal", async () => {
+  for (const reason of ["max_tokens", "refusal"]) {
+    try {
+      await extract({}, "test", (url, init) => {
+        if (String(url).endsWith("count_tokens")) {
+          return Promise.resolve(Response.json({ input_tokens: 5190 }));
+        }
+        if (JSON.parse(String(init?.body)).max_tokens !== 8192) {
+          throw new Error("unexpected output budget");
+        }
+        return Promise.resolve(
+          Response.json({
+            stop_reason: reason,
+            usage: { input_tokens: 5190, output_tokens: 8192 },
+          }),
+        );
+      });
+      throw new Error("unexpected success");
+    } catch (e) {
+      if (
+        reason === "refusal" && e instanceof Error && e.message === "refusal"
+      ) continue;
+      if (
+        !(e instanceof TruncatedOutput) || e.input !== 5190 || e.output !== 8192
+      ) throw e;
+    }
+  }
 });

@@ -30,7 +30,7 @@ class CharacterDocument {
   final starts = <int>[];
   late final String text;
 
-  List<List<CharacterPassage>> pending(int cursor, {int size = 14000}) {
+  List<List<CharacterPassage>> pending(int cursor, {int size = 12000}) {
     if (size < 256) throw ArgumentError.value(size);
     final blocks = <List<CharacterPassage>>[];
     var block = <CharacterPassage>[];
@@ -66,6 +66,31 @@ class CharacterDocument {
     return blocks;
   }
 
+  static List<List<CharacterPassage>> split(List<CharacterPassage> pieces) {
+    if (pieces.length > 1) {
+      final mid = pieces.length ~/ 2;
+      return [pieces.sublist(0, mid), pieces.sublist(mid)];
+    }
+    final p = pieces.single;
+    final text = p.text;
+    if (text.length < 600) return [];
+    var mid = text.length ~/ 2;
+    final space = text.lastIndexOf(RegExp(r'\s'), mid);
+    if (space > mid ~/ 2) mid = space + 1;
+    if ((text.codeUnitAt(mid) & 0xfc00) == 0xdc00) mid--;
+    return [
+      [CharacterPassage(p.section, p.offset, p.start, text.substring(0, mid))],
+      [
+        CharacterPassage(
+          p.section,
+          p.offset + mid,
+          p.start + mid,
+          text.substring(mid),
+        ),
+      ],
+    ];
+  }
+
   Future<Json> request(
     List<CharacterPassage> block,
     List<CharacterEntry> entries,
@@ -78,10 +103,11 @@ class CharacterDocument {
     final selected = names
         .where((e) => content.contains(e.description.split(' ').first))
         .toList();
-    final known = {
-      ...selected,
-      ...names,
-    }.take(40).map((e) => [e.person, e.description]).toList();
+    final known = {...selected, ...names}
+        .where((e) => e.description.length <= 100)
+        .take(content.length < 3000 ? 12 : 40)
+        .map((e) => [e.person, e.description])
+        .toList();
     final previous = <String>[];
     if (block.first.start > 0 && known.isNotEmpty) {
       final first = block.first;
@@ -105,7 +131,7 @@ class CharacterDocument {
         earlier,
         known.take(6).map((e) => e.last).join(' '),
         null,
-        maxCharacters: 2400,
+        maxCharacters: content.length < 3000 ? 800 : 2400,
       );
       previous.addAll(matches.passages.map((p) => p.text));
     }
