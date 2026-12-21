@@ -86,13 +86,45 @@ class MemoryStore implements CharacterStore {
 
 CharacterSession session(String text) => (
   book: 'book',
-  context: () async => document([text]).context,
-  resolve: (refs) async => [for (final r in refs) 'epubcfi(${r['offset']})'],
+  context: (_) async => document([text]).context,
+  resolver: (_) =>
+      (refs) async => [for (final r in refs) 'epubcfi(${r['offset']})'],
 );
 
 const sample = 'Luz, hermana de Pablo, se muda a Madrid.';
 
 void main() {
+  test(
+    'Named maps keep independent content, selection and pins with no extra calls',
+    () async {
+      final store = MemoryStore()..failSecond = false;
+      final first = CharacterMapController(
+        session('Capítulo IV\n\n$sample'),
+        store,
+      );
+      await first.load();
+      expect(first.suggestedTitle, 'Mapa hasta capítulo 4');
+      await first.generate();
+      final second = CharacterMapController(
+        session('Capítulo IV\n\n$sample\n\nCapítulo V\n\nAlgo más.'),
+        store,
+      );
+      await second.load(wholeBook: true);
+      expect(store.calls, 1);
+      expect(second.selected!.title, 'Mapa hasta capítulo 4');
+      await second.generate('Mi mapa completo');
+      expect(second.selected!.whole, true);
+      await second.move('p0_0', const Offset(5, 6));
+      expect(second.selected!.positions, isNotEmpty);
+      second.openVersion(second.map.versions.first);
+      expect(second.selected!.positions, isEmpty);
+      expect(second.visibleEnd, first.limit);
+      expect(second.canCreate, false);
+      await second.generate();
+      expect(store.calls, 2);
+      expect(store.saved.versions, hasLength(2));
+    },
+  );
   test(
     'Only committed blocks survive failure and re-opening never charges twice',
     () async {
@@ -121,6 +153,11 @@ void main() {
       await earlier.load();
       expect(earlier.entries, isEmpty);
       expect(earlier.rewound, isTrue);
+      earlier.openVersion(earlier.map.versions.single);
+      expect(earlier.entries, isEmpty);
+      earlier.openVersion(earlier.map.versions.single, confirmedLater: true);
+      expect(earlier.entries, hasLength(4));
+      expect(store.calls, 3);
     },
   );
 }

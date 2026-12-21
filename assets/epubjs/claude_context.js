@@ -177,7 +177,32 @@
         percentage: typeof percentage === 'number' && Number.isFinite(percentage) && percentage >= 0 && percentage <= 1 ? Math.round(percentage * 10000) / 100 : null
       };
     }
+    async function readComplete() {
+      var book = options.book;
+      for (var index = book.spine.length - 1; index >= 0; index--) {
+        var section = book.spine.get(index);
+        if (!section) throw new Error('No se pudo verificar el final del libro.');
+        if (section.linear === false || section.linear === 'no') continue;
+        var loaded = await section.load(book.load.bind(book));
+        var doc = section.document || loaded.ownerDocument || loaded;
+        var nodes = readableNodes(doc).filter(node => node.textContent.trim());
+        if (!nodes.length) continue;
+        var last = nodes[nodes.length - 1];
+        var range = doc.createRange();
+        range.setStart(last, last.length);
+        range.collapse(true);
+        var context = await read(section.cfiFromRange(range));
+        context.percentage = 100;
+        return context;
+      }
+      throw new Error('No se encontró texto al final del libro.');
+    }
     return {
+      complete: function() {
+        var result = queue.then(readComplete);
+        queue = result.catch(function() {});
+        return result;
+      },
       read: function(cfi, refs) {
         var result = queue.then(function() { return read(cfi, refs); });
         queue = result.catch(function() {});

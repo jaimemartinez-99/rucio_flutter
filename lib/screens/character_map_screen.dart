@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/character_map_provider.dart';
+import '../models/character_map.dart';
 import '../widgets/character_details.dart';
 import '../widgets/character_graph.dart';
 
 class CharacterMapScreen extends ConsumerStatefulWidget {
-  const CharacterMapScreen({super.key, required this.session});
+  const CharacterMapScreen({super.key, required this.session, this.lookup});
+  final String? lookup;
   final CharacterSession session;
   @override
   ConsumerState<CharacterMapScreen> createState() => _CharacterMapScreenState();
@@ -16,25 +18,200 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
   String? selection;
   String? focus;
   String? category;
+  bool lookedUp = false;
+
+  void _reset() {
+    setState(() {
+      selection = null;
+      focus = null;
+      category = null;
+    });
+  }
+
+  Future<void> _scope(CharacterMapController state, bool complete) async {
+    if (complete) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Libro completo · 100 %'),
+          content: const Text(
+            'Incluye el desenlace aunque hayas vuelto a una página anterior. Tu posición de lectura se conservará. Ver los mapas guardados es gratis.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Ya lo he terminado'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+    }
+    _reset();
+    await state.load(wholeBook: complete);
+  }
+
+  Future<void> _versions(CharacterMapController state) async {
+    final end = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(
+            title: Text('Mapas guardados'),
+            subtitle: Text('Abrir un mapa no consume IA.'),
+          ),
+          for (final v in state.map.versions.reversed)
+            ListTile(
+              selected: state.selected == v,
+              leading: Icon(
+                v.end > state.limit
+                    ? Icons.visibility_off_outlined
+                    : Icons.hub_outlined,
+              ),
+              title: Text(v.title),
+              subtitle: Text(
+                [
+                  if (v.whole) '100 %',
+                  MaterialLocalizations.of(ctx).formatShortDate(v.created),
+                  TimeOfDay.fromDateTime(v.created).format(ctx),
+                  if (v.end > state.limit) 'Contiene información posterior',
+                ].join(' · '),
+              ),
+              onTap: () => Navigator.pop(ctx, v.end),
+            ),
+        ],
+      ),
+    );
+    if (end == null || !mounted) return;
+    final later = end > state.limit;
+    if (later) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Mapa posterior a tu página'),
+          content: const Text(
+            'Este mapa guardado puede revelar acontecimientos que aún no has leído.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Abrir mapa'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    final found = state.map.versions.where((v) => v.end == end).firstOrNull;
+    if (found != null) {
+      _reset();
+      state.openVersion(found, confirmedLater: later);
+      if (widget.lookup != null) await _lookup(Cast(state.entries));
+    }
+  }
+
+  Widget _versionsBar(CharacterMapController state) => Material(
+    color: const Color(0xff1a1827),
+    child: Column(
+      children: [
+        if (state.map.versions.isNotEmpty)
+          ListTile(
+            dense: true,
+            enabled: !state.running,
+            onTap: () => _versions(state),
+            leading: const Icon(Icons.collections_bookmark_outlined),
+            title: Text(
+              state.selected?.title ?? 'Mapas guardados',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              'Ver mapas del libro (${state.map.versions.length})${state.selected?.whole == true ? " · 100 %" : ""}',
+            ),
+            trailing: const Icon(Icons.expand_more),
+          ),
+        if (!state.running)
+          TextButton.icon(
+            icon: Icon(state.whole ? Icons.bookmark_outline : Icons.menu_book),
+            onPressed: () => _scope(state, !state.whole),
+            label: Text(
+              state.whole
+                  ? 'Volver al límite de mi página'
+                  : 'Libro completo · 100 %',
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Future<void> _lookup(Cast cast) async {
+    final query = widget.lookup!.trim().toLowerCase().replaceAll(
+      RegExp(r'[^a-záéíóúüñ0-9 ]'),
+      '',
+    );
+    final names = cast.entries.where(
+      (e) => e.kind == Discovery.person || e.kind == Discovery.alias,
+    );
+    final exact = names.where((e) => e.description.toLowerCase() == query);
+    final hits =
+        (exact.isNotEmpty
+                ? exact
+                : names.where(
+                    (e) => e.description.toLowerCase().contains(query),
+                  ))
+            .map((e) => e.person)
+            .toSet();
+    if (hits.length == 1) {
+      _open(cast, hits.single);
+      return;
+    }
+    if (cast.names.isNotEmpty) {
+      final id = await searchCast(context, cast, initial: query);
+      if (mounted && id != null) _open(cast, id);
+    }
+  }
 
   Future<void> _confirm(CharacterMapController state) async {
     final estimate = state.estimate.toStringAsFixed(4);
+    var title = state.suggestedTitle;
+    final paid = state.pending.isNotEmpty;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Analizar con Haiku 5.5'),
+        title: Text(paid ? 'Analizar con Haiku 5.5' : 'Guardar mapa'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              TextFormField(
+                initialValue: title,
+                maxLength: 120,
+                onChanged: (value) => title = value,
+                decoration: const InputDecoration(labelText: 'Nombre del mapa'),
+              ),
               Text(
                 '${state.pending.length} bloques · hasta $estimate USD',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Se enviará a Claude el texto pendiente hasta el inicio de esta página, con nombres y pasajes anteriores de apoyo. Si has saltado páginas, también se incluirán.',
+              Text(
+                !paid
+                    ? 'Se reutilizará el análisis guardado.'
+                    : state.whole
+                    ? 'Libro completo · 100 %. Se enviará a Claude el texto pendiente hasta el final, con nombres y pasajes de apoyo.'
+                    : 'Se enviará a Claude el texto pendiente hasta el inicio de esta página, con nombres y pasajes anteriores de apoyo. Si has saltado páginas, también se incluirán.',
               ),
               const SizedBox(height: 12),
               const Text(
@@ -50,12 +227,15 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Analizar'),
+            child: Text(paid ? 'Analizar' : 'Guardar'),
           ),
         ],
       ),
     );
-    if (confirmed == true && mounted) await state.generate();
+    if (confirmed == true && mounted) {
+      _reset();
+      await state.generate(title);
+    }
   }
 
   void _open(Cast cast, String id) {
@@ -165,6 +345,8 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                     ? 'Avanza una página para empezar a descubrir personajes.'
                     : state.pending.isEmpty
                     ? 'No se encontraron personajes con citas verificables.'
+                    : state.whole
+                    ? 'Analiza toda la obra, incluida la última página.'
                     : 'Descubre personajes, vínculos y acontecimientos con referencias al libro. El mapa llega hasta el inicio de la página actual.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(height: 1.55),
@@ -182,6 +364,8 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
         state.warning ??
         (state.offline
             ? 'Copia local · Solo lectura'
+            : state.visibleEnd > state.limit
+            ? 'Mapa posterior a la página actual'
             : state.rewound
             ? 'Solo se muestran los bloques completos anteriores a esta página.'
             : null);
@@ -202,12 +386,16 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                 ),
               ),
             if (state.running) ...[
-              LinearProgressIndicator(value: state.completed / state.total),
+              LinearProgressIndicator(
+                value: state.total == 0 ? null : state.completed / state.total,
+              ),
               Row(
                 children: [
                   Expanded(
                     child: Text(
-                      state.stopping
+                      state.total == 0
+                          ? 'Guardando mapa…'
+                          : state.stopping
                           ? 'Terminando bloque…'
                           : 'Bloque ${(state.completed + 1).clamp(1, state.total)} de ${state.total}',
                     ),
@@ -229,7 +417,7 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                   'Datos descartados sin verificar: ${state.rejected}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-              if (state.pending.isNotEmpty && !state.offline)
+              if (state.canCreate)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: FilledButton.icon(
@@ -238,13 +426,17 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                     label: Text(
                       state.map.cursor == 0
                           ? 'Generar mapa'
-                          : 'Actualizar mapa',
+                          : 'Crear nuevo mapa',
                     ),
                   ),
                 )
               else if (cast.names.isNotEmpty && notice == null)
                 Text(
-                  'Actualizado · ${state.document!.context.readingPosition}',
+                  state.selected?.whole == true
+                      ? 'Libro completo · 100 %'
+                      : state.selected == null
+                      ? state.document!.context.readingPosition
+                      : 'Mapa guardado',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
             ],
@@ -258,6 +450,15 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(characterMapProvider(widget.session));
     final cast = Cast(state.entries);
+    if (!state.loading &&
+        state.document != null &&
+        widget.lookup != null &&
+        !lookedUp) {
+      lookedUp = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _lookup(cast);
+      });
+    }
     final wide = MediaQuery.sizeOf(context).width >= 850;
     return PopScope(
       canPop: !state.running,
@@ -330,13 +531,17 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                     Expanded(
                       child: Column(
                         children: [
+                          _versionsBar(state),
                           if (cast.names.isNotEmpty) _filters(cast),
                           Expanded(
                             child: cast.names.isEmpty
                                 ? _empty(state)
                                 : CharacterGraph(
                                     cast: cast,
-                                    positions: state.map.positions,
+                                    key: ValueKey(state.selected?.end),
+                                    positions:
+                                        state.selected?.positions ??
+                                        state.map.positions,
                                     focus: focus,
                                     category: category,
                                     onMove: state.running || state.offline

@@ -10,11 +10,12 @@ import '../models/claude_reading_context.dart';
 import '../services/character_document.dart';
 import '../services/character_extraction.dart';
 import '../services/character_map_repository.dart';
+import '../services/claude_retrieval_service.dart';
 
 typedef CharacterSession = ({
   String book,
-  Future<ClaudeReadingContext> Function() context,
-  RangeResolver resolve,
+  Future<ClaudeReadingContext> Function(bool) context,
+  RangeResolver Function(String) resolver,
 });
 
 final characterMapProvider = ChangeNotifierProvider.autoDispose
@@ -33,7 +34,47 @@ class CharacterMapController extends ChangeNotifier {
   CharacterMap map = CharacterMap();
   List<CharacterEntry> entries = [];
   List<List<CharacterPassage>> pending = [];
+  CharacterVersion? selected;
+  bool whole = false;
   bool loading = true;
+  int get limit => document?.text.length ?? 0;
+  bool get canCreate =>
+      limit > 0 &&
+      !offline &&
+      !rewound &&
+      !map.versions.any((v) => v.end == limit);
+  int get visibleEnd => selected?.end ?? limit;
+  String get suggestedTitle {
+    final ctx = document!.context;
+    final chapter =
+        ctx.chapterNumber ??
+        ctx.sections.reversed
+            .map((s) => readingChapterAt(s.text, s.text.length))
+            .whereType<int>()
+            .firstOrNull;
+    if (chapter != null) return 'Mapa hasta capítulo $chapter';
+    if (whole) return 'Mapa del libro completo';
+    if (ctx.percentage != null) {
+      return 'Mapa hasta el ${ctx.percentage!.toStringAsFixed(1)} %';
+    }
+    return 'Mapa hasta sección ${ctx.sections.length}';
+  }
+
+  void openVersion(CharacterVersion version, {bool confirmedLater = false}) {
+    if (running ||
+        loading ||
+        !map.versions.contains(version) ||
+        (version.end > limit && !confirmedLater)) {
+      return;
+    }
+    selected = version;
+    entries = map.blocks
+        .where((b) => b.end <= version.end)
+        .expand((b) => b.entries)
+        .toList();
+    _refresh();
+  }
+
   bool offline = false;
   bool running = false;
   bool stopping = false;
@@ -45,10 +86,10 @@ class CharacterMapController extends ChangeNotifier {
   bool get rewound => map.cursor > (document?.text.length ?? 0);
   double get estimate => pending.length * CharacterExtraction.cost(12000, 6144);
   double get spent => map.blocks
-      .where((b) => b.end <= (document?.text.length ?? 0))
+      .where((b) => b.end <= visibleEnd)
       .fold<double>(0, (sum, b) => sum + (b.usage['usd'] ?? 0));
   int get rejected => map.blocks
-      .where((b) => b.end <= (document?.text.length ?? 0))
+      .where((b) => b.end <= visibleEnd)
       .fold<int>(0, (sum, b) => sum + (b.usage['rejected'] as int? ?? 0));
 
   void _refresh() {
@@ -63,14 +104,16 @@ class CharacterMapController extends ChangeNotifier {
     }
   }
 
-  Future<void> load() async {
+  Future<void> load({bool wholeBook = false}) async {
+    whole = wholeBook;
+    selected = null;
     loading = true;
     offline = false;
     error = null;
     warning = null;
     _refresh();
     try {
-      final doc = CharacterDocument(await session.context());
+      final doc = CharacterDocument(await session.context(wholeBook));
       try {
         map = await store.load();
       } catch (_) {
@@ -82,6 +125,14 @@ class CharacterMapController extends ChangeNotifier {
       entries = map.visible(doc.text);
       pending = doc.pending(map.cursor);
       document = doc;
+      final latest = map.versions.where((v) => v.end <= limit).lastOrNull;
+      if (latest != null) {
+        selected = latest;
+        entries = map.blocks
+            .where((b) => b.end <= latest.end)
+            .expand((b) => b.entries)
+            .toList();
+      }
       if (!offline) await _cache();
     } catch (e) {
       document = null;
@@ -99,9 +150,12 @@ class CharacterMapController extends ChangeNotifier {
     _refresh();
   }
 
-  Future<void> generate() async {
+  Future<void> generate([String? name]) async {
     final doc = document;
-    if (doc == null || running || loading || offline || pending.isEmpty) return;
+    if (doc == null || running || loading || !canCreate) return;
+    final source = map.versions.lastOrNull?.positions ?? map.positions;
+    selected = null;
+    entries = map.visible(doc.text);
     running = true;
     stopping = false;
     error = null;
@@ -109,7 +163,10 @@ class CharacterMapController extends ChangeNotifier {
     total = pending.length;
     _refresh();
     try {
-      final processor = CharacterExtraction(doc, session.resolve);
+      final processor = CharacterExtraction(
+        doc,
+        session.resolver(doc.context.cutoffCfi),
+      );
       while (pending.isNotEmpty && !stopping && !_closed) {
         final pieces = pending.first;
         final request = await doc.request(pieces, entries);
@@ -124,6 +181,19 @@ class CharacterMapController extends ChangeNotifier {
         await _cache();
         _refresh();
       }
+      if (pending.isEmpty && !_closed) {
+        final version = CharacterVersion(
+          limit,
+          name?.trim().isNotEmpty == true ? name!.trim() : suggestedTitle,
+          whole,
+          Map.of(source),
+          DateTime.now(),
+        );
+        await store.saveVersion(version);
+        map.versions.add(version);
+        selected = version;
+        await _cache();
+      }
     } catch (e) {
       error = _message(e);
     } finally {
@@ -135,8 +205,9 @@ class CharacterMapController extends ChangeNotifier {
   Future<void> move(String id, Offset point) async {
     if (offline || running) return;
     try {
-      await store.move(id, point, null);
-      map.positions[id] = point;
+      final version = selected;
+      await store.move(id, point, version);
+      (version?.positions ?? map.positions)[id] = point;
       await _cache();
     } catch (_) {
       warning = 'No se ha podido sincronizar la posición.';

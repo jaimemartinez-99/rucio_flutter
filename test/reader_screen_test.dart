@@ -224,6 +224,62 @@ Future<RecordingHighlights> openReader(
 }
 
 void main() {
+  testWidgets(
+    'Named full map and a selected character only charge on explicit analysis',
+    (tester) async {
+      final store = MemoryStore();
+      final view = FakeReaderWebView()
+        ..claudeContext = {
+          'cutoffCfi': 'epubcfi(4)',
+          'chapterNumber': 34,
+          'sections': [
+            {'href': 'one', 'text': sample},
+          ],
+        };
+      await openReader(
+        tester,
+        view,
+        const Size(1200, 840),
+        store: store,
+        completed: true,
+      );
+      view.events.add(
+        const ReaderWebMessage(
+          'Relocated',
+          '{"cfi":"epubcfi(4)","percentage":99}',
+        ),
+      );
+      await tester.pump();
+      Future<void> tap(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.byTooltip('Herramientas de lectura'));
+      await tester.pumpAndSettle();
+      await tap('Mapa de personajes');
+      await tap('Libro completo · 100 %');
+      await tap('Ya lo he terminado');
+      expect(view.scripts.last, endsWith('null, true)'));
+      await tap('Generar mapa');
+      expect(find.text('Mapa hasta capítulo 34'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField), 'Cumbres completo');
+      expect(store.calls, 0);
+      await tap('Analizar');
+      expect(store.saved.versions.single.title, 'Cumbres completo');
+      expect(store.saved.versions.single.whole, true);
+      await tap('Ver mapas del libro (1) · 100 %');
+      await tester.tap(find.text('Cumbres completo').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Cerrar mapa'));
+      await tester.pumpAndSettle();
+      view.select('character', text: 'Luz');
+      await tester.pumpAndSettle();
+      expect(find.text('Se muda a Madrid.'), findsOneWidget);
+      expect(store.calls, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   for (final width in [360.0, 1200.0]) {
     testWidgets(
       'Reader map confirms cost, opens evidence and returns at $width',

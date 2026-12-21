@@ -22,7 +22,7 @@ function fixture(t, chapters, maxCharacters) {
       cfiFromRange: range => new CFI(range, `/6/${(index + 1) * 2}`).toString()
     };
   });
-  const book = { load() {}, spine: { get: index => sections[index] } };
+  const book = { load() {}, spine: { length: sections.length, get: index => sections[index] } };
   t.after(() => { window.close(); windows.forEach(window => window.close()); });
   return { reader: context.create({ book, CFI, maxCharacters }), sections, loaded, CFI };
 }
@@ -33,6 +33,15 @@ function point(section, selector, offset) {
   range.collapse(true);
   return section.cfiFromRange(range);
 }
+
+test('Explicit complete book includes the last sentence and ignores non-linear endnotes', async t => {
+  const { reader, sections } = fixture(t, ['<p>Alba.</p>', '<h2>Capítulo XXXIV</h2><p>El fin.</p>', '<p> </p>', {text:'<p>Notas</p>',linear:false}]);
+  const all = await reader.complete();
+  assert.equal(all.percentage,100);
+  assert.equal(all.chapterNumber,34);
+  assert.equal(all.sections.at(-1).text,'Capítulo XXXIV\n\nEl fin.');
+  assert.equal((await reader.read(point(sections[0],'p',1))).sections[0].text,'A');
+});
 
 test('Only previous sections and the exact current prefix reach the context', async t => {
   const { reader, sections, loaded } = fixture(t, [

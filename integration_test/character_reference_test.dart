@@ -69,6 +69,19 @@ void main() {
           prefix['context']['sections'][0]['text'],
           'Luz se mudó a Madrid.',
         );
+        final complete = jsonDecode(
+          await call(
+            'ClaudeContext',
+            () => web.runJavaScript(
+              'requestClaudeContext(3,${jsonEncode(cutoff)},null,true)',
+            ),
+          ),
+        );
+        expect(complete['context']['percentage'], 100);
+        expect(
+          complete['context']['sections'][0]['text'],
+          endsWith('El secreto'),
+        );
         final refs = jsonEncode([
           {'section': 0, 'offset': 4, 'quote': 'se mudó a Madrid'},
         ]);

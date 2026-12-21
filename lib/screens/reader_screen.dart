@@ -293,6 +293,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           }
         case 'note':
           if (cfi != null && cfi.isNotEmpty) await _createNote(cfi, text);
+        case 'character':
+          await _openCharacterMap(lookup: text);
         case 'claude':
           _showClaudeChat(text, selectedCfi: cfi);
         case 'translate':
@@ -480,7 +482,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     );
   }
 
-  Future<void> _openCharacterMap() async {
+  Future<void> _openCharacterMap({String? lookup}) async {
     final cutoff = _currentCfi;
     final location = _claudeReadingContext;
     final progress = _progress;
@@ -490,16 +492,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       useRootNavigator: false,
       builder: (_) => Dialog.fullscreen(
         child: CharacterMapScreen(
+          lookup: lookup,
           session: (
             book: widget.bookId,
-            context: () => _requestClaudeContext(
+            context: (whole) => _requestClaudeContext(
               cutoff,
               location,
-              'Hasta el inicio de la página actual',
+              whole ? 'Libro completo' : 'Hasta el inicio de la página actual',
               progress,
+              whole: whole,
             ),
-            resolve: (refs) async {
-              final data = await _readPrefix(cutoff, refs: refs);
+            resolver: (verified) => (refs) async {
+              final data = await _readPrefix(verified, refs: refs);
               return (data['ranges'] as List).cast<String>();
             },
           ),
@@ -516,6 +520,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   Future<Map<String, dynamic>> _readPrefix(
     String? cfi, {
     List<Map<String, dynamic>>? refs,
+    bool whole = false,
   }) async {
     final controller = _webViewController;
     if (!mounted || controller == null || cfi == null || cfi.isEmpty) {
@@ -528,7 +533,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _claudeRequests[id] = request;
     try {
       final response = request.future.timeout(const Duration(seconds: 60));
-      final extra = refs == null ? '' : ', ${jsonEncode(refs)}';
+      final extra = whole
+          ? ', null, true'
+          : refs == null
+          ? ''
+          : ', ${jsonEncode(refs)}';
       unawaited(
         controller
             .runJavaScript(
@@ -552,9 +561,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     String? cfi,
     String location,
     String boundary,
-    double capturedPercentage,
-  ) async {
-    final data = await _readPrefix(cfi);
+    double capturedPercentage, {
+    bool whole = false,
+  }) async {
+    final data = await _readPrefix(cfi, whole: whole);
     final book = _readerContent?.book;
     final extractedPercentage = (data['percentage'] as num?)?.toDouble();
     final spineIndex = data['spineIndex'] as int?;

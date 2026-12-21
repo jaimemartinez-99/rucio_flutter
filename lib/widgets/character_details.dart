@@ -129,8 +129,12 @@ class CharacterDetails extends StatelessWidget {
   }
 }
 
-Future<String?> searchCast(BuildContext context, Cast cast) {
-  String query = '';
+Future<String?> searchCast(
+  BuildContext context,
+  Cast cast, {
+  String initial = '',
+}) {
+  String query = initial;
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
@@ -162,7 +166,8 @@ Future<String?> searchCast(BuildContext context, Cast cast) {
             heightFactor: .75,
             child: Column(
               children: [
-                TextField(
+                TextFormField(
+                  initialValue: initial,
                   autofocus: true,
                   onChanged: (value) =>
                       update(() => query = value.trim().toLowerCase()),

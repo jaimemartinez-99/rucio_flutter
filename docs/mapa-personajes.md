@@ -1,9 +1,11 @@
 # Mapa de personajes
 
-Abre **Herramientas de lectura → Mapa de personajes**. Elige **Generar mapa** o **Actualizar mapa** y revisa la estimación antes de pulsar **Analizar**. Abrir un mapa existente, consultar sus fichas o reorganizarlo no hace consultas a Claude.
+Abre **Herramientas de lectura → Mapa de personajes**. Elige **Generar mapa** o **Crear nuevo mapa**. Revisa el nombre sugerido y la estimación antes de pulsar **Analizar**. La generación es manual. Rucio conserva una versión por posición analizada y permite cambiar el nombre propuesto al crearla. El botón **Ver mapas del libro** abre la lista de versiones. Cada una conserva sus datos y sus posiciones manuales sin duplicar los bloques compartidos. Abrir un mapa existente, consultar sus fichas o reorganizarlo no hace consultas a Claude.
 
 ## Uso
 
+- Si has terminado el libro, elige **Libro completo · 100 %** y confirma **Ya lo he terminado**. La extracción llega al final de la última sección legible y conserva la página abierta. Incluso al marcar un libro como terminado, el análisis normal se limita a la página actual.
+- Selecciona un nombre en el EPUB y pulsa **Ficha de personaje** para buscarlo en el mapa disponible. Si hay varias coincidencias puedes elegir una.
 - Pulsa un personaje para abrir su ficha. Las relaciones y los acontecimientos se presentan por orden de aparición en el texto. Las interpretaciones se identifican en la ficha.
 - Toca un dato para leer la cita y usa **Ir al texto** para saltar al EPUB. **Volver a la lectura** recupera la posición anterior mientras el lector sigue abierto.
 - Busca por nombre o alias, filtra los tipos de relación y pulsa **Ver conexiones directas** para aislar un personaje. El aspa del filtro devuelve la vista general. Las flechas indican el sentido de la descripción. La ficha conserva los cambios anteriores de una relación.
@@ -18,13 +20,13 @@ Cada bloque contiene hasta 14 000 unidades UTF-16 del texto normalizado. Se agre
 
 ## Datos y coste
 
-Cada bloque confirmado se guarda en una fila de rucio.character_blocks con los descubrimientos en JSONB, los intervalos, el resumen SHA-256 del texto, las citas cortas y el consumo. La clave por cuenta, libro e inicio evita guardar dos versiones del mismo bloque. Rucio conserva las coordenadas en rucio.character_positions. Ambas tablas tienen RLS y borrado en cascada con el libro. La caché local se guarda en el directorio de soporte de la aplicación.
+Cada bloque confirmado se guarda en una fila de rucio.character_blocks con los descubrimientos en JSONB, los intervalos, el resumen SHA-256 del texto, las citas cortas y el consumo. La clave por cuenta, libro e inicio evita guardar dos versiones del mismo bloque. Rucio guarda el nombre, las coordenadas y el límite de cada versión en rucio.character_versions, con compatibilidad con los mapas anteriores de rucio.character_positions. Estas tablas tienen RLS y borrado en cascada con el libro. La caché local se guarda en el directorio de soporte de la aplicación.
 
 El límite diario es de 150 solicitudes por cuenta, incluidos intentos fallidos después de reservar cuota. La función usa Haiku 5.5 sin herramientas web, con un conteo previo de hasta 12 000 tokens de entrada y un máximo de 6 144 de salida. La estimación usa esos límites por bloque. El importe del mapa suma las respuestas guardadas visibles. Una interrupción después de generar y antes de guardar puede requerir repetir el último bloque. Dos dispositivos actualizando a la vez pueden consumir dos peticiones para el mismo tramo.
 
 ## Despliegue y verificación
 
-El esquema se instala con [character_map.sql](../tool/character_map.sql). El [test SQL](../tool/character_map_test.sql) comprueba las políticas y la cuota con datos temporales dentro de una transacción que revierte. Configura únicamente el secreto RUCIO_MAP_CLAUDE_KEY en Supabase para el mapa. La función valida el token mediante auth.getUser y comprueba la propiedad del libro mediante la función SQL reserve_character_request.
+El esquema se instala con [character_map.sql](../tool/character_map.sql) y después [character_versions.sql](../tool/character_versions.sql). El [test SQL](../tool/character_map_test.sql) comprueba las políticas y la cuota con datos temporales dentro de una transacción que revierte. Configura únicamente el secreto RUCIO_MAP_CLAUDE_KEY en Supabase para el mapa. La función valida el token mediante auth.getUser y comprueba la propiedad del libro mediante la función SQL reserve_character_request.
 
 ```powershell
 supabase functions deploy character-map --use-api --no-verify-jwt
