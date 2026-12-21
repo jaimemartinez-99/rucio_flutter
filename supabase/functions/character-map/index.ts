@@ -46,6 +46,7 @@ Deno.serve(async (req) => {
       }, { status: 422 });
     }
     if (reason === "refusal") return fail(422, "refusal");
+    if (reason === "credits") return fail(402, "credits");
     if (reason === "size") return fail(413, "size");
     if (reason === "incomplete") return fail(422, "incomplete");
     return fail(502, "provider");

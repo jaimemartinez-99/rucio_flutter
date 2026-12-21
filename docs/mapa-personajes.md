@@ -1,10 +1,10 @@
 # Mapa de personajes
 
-Abre **Herramientas de lectura → Mapa de personajes**. Elige **Generar mapa** o **Crear nuevo mapa**. Revisa el nombre sugerido y la estimación antes de pulsar **Analizar**. La generación es manual. Rucio conserva una versión por posición analizada y permite cambiar el nombre propuesto al crearla. El botón **Ver mapas del libro** abre la lista de versiones. Cada una conserva sus datos y sus posiciones manuales sin duplicar los bloques compartidos. Abrir un mapa existente, consultar sus fichas o reorganizarlo no hace consultas a Claude.
+Abre **Herramientas de lectura → Mapa de personajes**. Verás directamente el nombre sugerido, el alcance y el coste estimado. Pulsa **Generar mapa** para comenzar. Si ya hay mapas, usa **Crear nuevo mapa** para abrir el formulario. La generación es manual. Rucio conserva una versión por posición analizada y permite cambiar el nombre propuesto al crearla. El botón **Ver mapas del libro** abre la lista de versiones. Cada una conserva sus datos y sus posiciones manuales sin duplicar los bloques compartidos. Abrir un mapa existente, consultar sus fichas o reorganizarlo no hace consultas a Claude.
 
 ## Uso
 
-- Si has terminado el libro, elige **Libro completo · 100 %** y confirma **Ya lo he terminado**. La extracción llega al final de la última sección legible y conserva la página abierta. Incluso al marcar un libro como terminado, el análisis normal se limita a la página actual.
+- Elige **Hasta mi página** o **Libro completo · 100 %**. Si el libro está marcado como terminado o el lector ha llegado al 100 %, el primer mapa propone analizar la obra completa. La extracción llega al final de la última sección legible y conserva la página abierta.
 - Selecciona un nombre en el EPUB y pulsa **Ficha de personaje** para buscarlo en el mapa disponible. Si hay varias coincidencias puedes elegir una.
 - Pulsa un personaje para abrir su ficha. Las relaciones y los acontecimientos se presentan por orden de aparición en el texto. Las interpretaciones se identifican en la ficha.
 - Toca un dato para leer la cita y usa **Ir al texto** para saltar al EPUB. **Volver a la lectura** recupera la posición anterior mientras el lector sigue abierto.
@@ -16,13 +16,13 @@ Abre **Herramientas de lectura → Mapa de personajes**. Elige **Generar mapa** 
 
 Rucio verifica el CFI del inicio de la página al abrir el mapa. El texto se obtiene con el mismo extractor del asistente, con su límite de dos millones de unidades UTF-16. Si el lector salta páginas, las anteriores al destino se consideran disponibles. En una relectura se excluye cualquier bloque que termine después de la posición actual, aunque parte de ese bloque ya se haya leído. Así una descripción basada en varias frases posteriores no aparece antes de tiempo.
 
-Cada bloque contiene hasta 14 000 unidades UTF-16 del texto normalizado. Se agregan nombres conocidos y pasajes de apoyo recuperados con BM25 solo del texto anterior. El modelo recibe bloques sucesivos y puede omitir información, confundir homónimos o interpretar mal una cita. Rucio rechaza pasajes y personajes inexistentes, verifica el texto literal y genera los rangos CFI en el EPUB. Una cita comprobada no garantiza que la conclusión sea correcta.
+Cada bloque contiene hasta 12 000 unidades UTF-16 del texto normalizado. Se agregan nombres conocidos y pasajes de apoyo recuperados con BM25 solo del texto anterior. El modelo recibe bloques sucesivos y puede omitir información, confundir homónimos o interpretar mal una cita. Rucio rechaza pasajes y personajes inexistentes, verifica el texto literal y genera los rangos CFI en el EPUB. Una cita comprobada no garantiza que la conclusión sea correcta.
 
 ## Datos y coste
 
 Cada bloque confirmado se guarda en una fila de rucio.character_blocks con los descubrimientos en JSONB, los intervalos, el resumen SHA-256 del texto, las citas cortas y el consumo. La clave por cuenta, libro e inicio evita guardar dos versiones del mismo bloque. Rucio guarda el nombre, las coordenadas y el límite de cada versión en rucio.character_versions, con compatibilidad con los mapas anteriores de rucio.character_positions. Estas tablas tienen RLS y borrado en cascada con el libro. La caché local se guarda en el directorio de soporte de la aplicación.
 
-El límite diario es de 150 solicitudes por cuenta, incluidos intentos fallidos después de reservar cuota. La función usa Haiku 5.5 sin herramientas web, con un conteo previo de hasta 12 000 tokens de entrada y un máximo de 6 144 de salida. La estimación usa esos límites por bloque. El importe del mapa suma las respuestas guardadas visibles. Una interrupción después de generar y antes de guardar puede requerir repetir el último bloque. Dos dispositivos actualizando a la vez pueden consumir dos peticiones para el mismo tramo.
+El límite diario es de 150 solicitudes por cuenta, incluidos intentos fallidos después de reservar cuota. La función usa Haiku 5.5 sin herramientas web, con un conteo previo de hasta 12 000 tokens de entrada y un máximo de 8 192 de salida. La estimación es informativa y usa esos valores por bloque. Si hay exceso de entrada o una respuesta se trunca por falta de tokens, Rucio divide solo el bloque afectado y continúa. Los reintentos pueden aumentar el coste. El importe del mapa incluye las respuestas visibles y el coste de las respuestas truncadas que se haya podido asociar al siguiente bloque guardado. Una interrupción después de generar y antes de guardar puede requerir repetir el último bloque. Dos dispositivos actualizando a la vez pueden consumir dos peticiones para el mismo tramo.
 
 ## Despliegue y verificación
 

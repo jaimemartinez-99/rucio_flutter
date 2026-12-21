@@ -71,7 +71,16 @@ export async function extract(input: unknown, key: string, send = fetch) {
         signal: AbortSignal.timeout(105000),
       },
     );
-    if (!response.ok) throw new Error("Claude " + response.status);
+    if (!response.ok) {
+      const error = (await response.json().catch(() => null))?.error;
+      if (
+        response.status === 402 || error?.type === "billing_error" ||
+        /credit balance is too low|insufficient credits/i.test(
+          error?.message ?? "",
+        )
+      ) throw new Error("credits");
+      throw new Error("Claude " + response.status);
+    }
     return response.json();
   }
   const count = await post("/count_tokens", request);

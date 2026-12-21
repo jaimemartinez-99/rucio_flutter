@@ -28,29 +28,10 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
     });
   }
 
+  bool creating = false;
+  String? draftName;
+
   Future<void> _scope(CharacterMapController state, bool complete) async {
-    if (complete) {
-      final accepted = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Libro completo · 100 %'),
-          content: const Text(
-            'Incluye el desenlace aunque hayas vuelto a una página anterior. Tu posición de lectura se conservará. Ver los mapas guardados es gratis.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Ya lo he terminado'),
-            ),
-          ],
-        ),
-      );
-      if (accepted != true || !mounted) return;
-    }
     _reset();
     await state.load(wholeBook: complete);
   }
@@ -182,60 +163,122 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
     }
   }
 
-  Future<void> _confirm(CharacterMapController state) async {
-    final estimate = state.estimate.toStringAsFixed(4);
-    var title = state.suggestedTitle;
+  Widget _setup(CharacterMapController state) {
     final paid = state.pending.isNotEmpty;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(paid ? 'Analizar con Haiku 5.5' : 'Guardar mapa'),
-        content: SingleChildScrollView(
+    final estimate = state.estimate.toStringAsFixed(4);
+    final hasVersions = state.map.versions.isNotEmpty;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextFormField(
-                initialValue: title,
+                key: ValueKey(state.whole),
+                initialValue: draftName ?? state.suggestedTitle,
                 maxLength: 120,
-                onChanged: (value) => title = value,
-                decoration: const InputDecoration(labelText: 'Nombre del mapa'),
+                onChanged: (value) => draftName = value,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del mapa',
+                  border: OutlineInputBorder(),
+                  counterText: '',
+                ),
               ),
-              Text(
-                '${state.pending.length} bloques · hasta $estimate USD',
-                style: Theme.of(context).textTheme.titleMedium,
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final complete in [false, true])
+                    ChoiceChip(
+                      selected: state.whole == complete,
+                      showCheckmark: false,
+                      label: Text(
+                        complete ? 'Libro completo · 100 %' : 'Hasta mi página',
+                      ),
+                      onSelected: (_) {
+                        if (complete != state.whole) _scope(state, complete);
+                      },
+                    ),
+                ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                !paid
-                    ? 'Se reutilizará el análisis guardado.'
-                    : state.whole
-                    ? 'Libro completo · 100 %. Se enviará a Claude el texto pendiente hasta el final, con nombres y pasajes de apoyo.'
-                    : 'Se enviará a Claude el texto pendiente hasta el inicio de esta página, con nombres y pasajes anteriores de apoyo. Si has saltado páginas, también se incluirán.',
+              const SizedBox(height: 16),
+              if (state.canCreate) ...[
+                Text(
+                  'Coste estimado · $estimate USD',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  !paid
+                      ? 'El análisis ya está guardado.'
+                      : 'Haiku 5.5 · ${state.pending.length} bloques. Estimación con el máximo de tokens por bloque. El coste real depende de la respuesta y de los reintentos.',
+                ),
+                const SizedBox(height: 10),
+                if (paid)
+                  Text(
+                    state.whole
+                        ? 'Se enviará a Claude el texto pendiente hasta el final del libro, incluido el desenlace.'
+                        : 'Se enviará a Claude el texto pendiente hasta el inicio de esta página, incluidas las páginas saltadas.',
+                  ),
+                if (state.map.cursor > 0 && paid)
+                  const Text('Se reutilizarán los bloques ya guardados.'),
+              ] else
+                Text(
+                  state.limit == 0
+                      ? 'Todavía no hay texto antes de esta página.'
+                      : state.rewound
+                      ? 'Hay un análisis posterior a tu página actual.'
+                      : 'Ya tienes un mapa para esta posición.',
+                ),
+              if (state.error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    state.error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: !state.canCreate
+                    ? null
+                    : () async {
+                        FocusScope.of(context).unfocus();
+                        _reset();
+                        creating = false;
+                        await state.generate(draftName);
+                        if (mounted &&
+                            state.error == null &&
+                            state.selected != null) {
+                          draftName = null;
+                        }
+                      },
+                icon: const Icon(Icons.hub_outlined),
+                label: Text(
+                  paid || !state.canCreate ? 'Generar mapa' : 'Guardar mapa',
+                ),
               ),
-              const SizedBox(height: 12),
-              const Text(
-                'Rucio guardará en tu cuenta los datos y las citas breves. Puedes detener el análisis al terminar cada bloque. La IA puede equivocarse.',
+              TextButton(
+                onPressed: () {
+                  if (hasVersions) {
+                    setState(() => creating = false);
+                  } else {
+                    Navigator.pop(context);
+                  }
+                },
+                child: const Text('Cancelar'),
               ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(paid ? 'Analizar' : 'Guardar'),
-          ),
-        ],
       ),
     );
-    if (confirmed == true && mounted) {
-      _reset();
-      await state.generate(title);
-    }
   }
 
   void _open(Cast cast, String id) {
@@ -386,6 +429,10 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                 ),
               ),
             if (state.running) ...[
+              if (state.splits > 0)
+                const Text(
+                  'Se han dividido los bloques largos para continuar el análisis.',
+                ),
               LinearProgressIndicator(
                 value: state.total == 0 ? null : state.completed / state.total,
               ),
@@ -421,7 +468,7 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: FilledButton.icon(
-                    onPressed: () => _confirm(state),
+                    onPressed: () => setState(() => creating = true),
                     icon: const Icon(Icons.auto_awesome_outlined),
                     label: Text(
                       state.map.cursor == 0
@@ -460,6 +507,10 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
       });
     }
     final wide = MediaQuery.sizeOf(context).width >= 850;
+    final setup =
+        !state.running &&
+        !state.offline &&
+        (creating || state.map.versions.isEmpty);
     return PopScope(
       canPop: !state.running,
       onPopInvokedWithResult: (didPop, result) {
@@ -477,7 +528,7 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
             style: TextStyle(fontSize: 18),
           ),
           actions: [
-            if (cast.names.isNotEmpty)
+            if (cast.names.isNotEmpty && !setup)
               IconButton(
                 tooltip: 'Buscar personaje',
                 onPressed: state.running
@@ -498,7 +549,7 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                         category = null;
                         selection = null;
                       });
-                      state.load();
+                      state.load(wholeBook: state.whole);
                     },
               icon: const Icon(Icons.refresh),
             ),
@@ -526,6 +577,8 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                     ),
                   ),
                 )
+              : setup
+              ? _setup(state)
               : Row(
                   children: [
                     Expanded(

@@ -495,6 +495,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           lookup: lookup,
           session: (
             book: widget.bookId,
+            completedBook:
+                lookup == null &&
+                (_readerContent?.book?.isCompleted == true || progress >= 100),
             context: (whole) => _requestClaudeContext(
               cutoff,
               location,

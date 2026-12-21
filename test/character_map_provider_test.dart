@@ -91,6 +91,7 @@ class MemoryStore implements CharacterStore {
 
 CharacterSession session(String text) => (
   book: 'book',
+  completedBook: false,
   context: (_) async => document([text]).context,
   resolver: (_) =>
       (refs) async => [for (final r in refs) 'epubcfi(${r['offset']})'],
@@ -99,6 +100,22 @@ CharacterSession session(String text) => (
 const sample = 'Luz, hermana de Pablo, se muda a Madrid.';
 
 void main() {
+  test(
+    'Insufficient credits leave the cursor in place and never retry automatically',
+    () async {
+      final store = MemoryStore()
+        ..failures.add(
+          const FunctionException(status: 402, details: {'error': 'credits'}),
+        );
+      final state = CharacterMapController(session(sample * 90), store);
+      await state.load();
+      await state.generate();
+      expect(state.error, contains('saldo'));
+      expect(store.calls, 1);
+      expect(state.map.cursor, 0);
+      expect(state.splits, 0);
+    },
+  );
   test(
     'Full book splits a rejected input then a truncated response and reuses the saved prefix',
     () async {

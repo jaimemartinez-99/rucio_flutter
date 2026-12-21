@@ -61,3 +61,20 @@ Deno.test("distinguish truncated paid output from a refusal", async () => {
     }
   }
 });
+Deno.test("low credits are separate from length failures", async () => {
+  try {
+    await extract(
+      {},
+      "test",
+      () =>
+        Promise.resolve(
+          Response.json({
+            error: { message: "Your credit balance is too low" },
+          }, { status: 400 }),
+        ),
+    );
+    throw new Error("accepted");
+  } catch (e) {
+    if (!(e instanceof Error) || e.message !== "credits") throw e;
+  }
+});

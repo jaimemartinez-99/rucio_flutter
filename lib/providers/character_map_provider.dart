@@ -14,6 +14,7 @@ import '../services/claude_retrieval_service.dart';
 
 typedef CharacterSession = ({
   String book,
+  bool completedBook,
   Future<ClaudeReadingContext> Function(bool) context,
   RangeResolver Function(String) resolver,
 });
@@ -23,7 +24,7 @@ final characterMapProvider = ChangeNotifierProvider.autoDispose
       return CharacterMapController(
         session,
         ref.watch(characterStoreProvider(session.book)),
-      )..load();
+      )..load(preferWhole: session.completedBook);
     });
 
 class CharacterMapController extends ChangeNotifier {
@@ -84,8 +85,7 @@ class CharacterMapController extends ChangeNotifier {
   String? error;
   String? warning;
   bool get rewound => map.cursor > (document?.text.length ?? 0);
-  static final _maxCost = CharacterExtraction.cost(12000, 8192);
-  double get estimate => pending.isEmpty ? 0 : (pending.length + 2) * _maxCost;
+  double get estimate => pending.length * CharacterExtraction.cost(12000, 8192);
   double retryCost = 0;
   int splits = 0;
   double get spent => map.blocks
@@ -107,7 +107,7 @@ class CharacterMapController extends ChangeNotifier {
     }
   }
 
-  Future<void> load({bool wholeBook = false}) async {
+  Future<void> load({bool wholeBook = false, bool preferWhole = false}) async {
     whole = wholeBook;
     selected = null;
     loading = true;
@@ -116,7 +116,6 @@ class CharacterMapController extends ChangeNotifier {
     warning = null;
     _refresh();
     try {
-      final doc = CharacterDocument(await session.context(wholeBook));
       try {
         map = await store.load();
       } catch (_) {
@@ -125,6 +124,8 @@ class CharacterMapController extends ChangeNotifier {
         map = copy;
         offline = true;
       }
+      if (preferWhole && map.versions.isEmpty) whole = true;
+      final doc = CharacterDocument(await session.context(whole));
       entries = map.visible(doc.text);
       pending = doc.pending(map.cursor);
       document = doc;
@@ -164,8 +165,6 @@ class CharacterMapController extends ChangeNotifier {
     error = null;
     completed = 0;
     total = pending.length;
-    final budget = estimate;
-    double used = 0;
     splits = 0;
     _refresh();
     try {
@@ -177,11 +176,6 @@ class CharacterMapController extends ChangeNotifier {
         final pieces = pending.first;
         final request = await doc.request(pieces, entries);
         if (stopping || _closed) break;
-        if (used + _maxCost > budget + 1e-10) {
-          throw StateError(
-            'Se alcanzó el presupuesto. Revisa el coste pendiente para continuar desde el último bloque guardado.',
-          );
-        }
         final Json response;
         try {
           response = await store.extract(request);
@@ -197,7 +191,6 @@ class CharacterMapController extends ChangeNotifier {
               details['input'] as int,
               details['output'] as int,
             );
-            used += fee;
             retryCost += fee;
           }
           final smaller = CharacterDocument.split(pieces);
@@ -209,7 +202,6 @@ class CharacterMapController extends ChangeNotifier {
           continue;
         }
         final block = await processor.validate(pieces, entries, response);
-        used += block.usage['usd'] as double;
         if (retryCost > 0) {
           block.usage['retry_usd'] = retryCost;
           block.usage['usd'] += retryCost;
@@ -263,6 +255,8 @@ class CharacterMapController extends ChangeNotifier {
     if (e is FunctionException) {
       return switch (e.status) {
         401 => 'Tu sesión ha caducado.',
+        402 =>
+          'Claude indica que no hay saldo suficiente. Puedes reanudar el mapa cuando recargues.',
         429 => 'Límite diario de análisis alcanzado o libro no disponible.',
         413 =>
           'El bloque mínimo sigue sin caber. Se ha conservado el progreso anterior.',
