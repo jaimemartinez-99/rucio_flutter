@@ -5,6 +5,55 @@ import 'claude_retrieval_service.dart';
 
 typedef RangeResolver = Future<List<String>> Function(List<Json> refs);
 
+class UnverifiedEvidence extends FormatException {
+  const UnverifiedEvidence(this.block)
+    : super('No se pudieron comprobar las citas del bloque.');
+  final CharacterBlock block;
+}
+
+typedef _Evidence = ({CharacterPassage passage, int local, String quote});
+
+_Evidence? _locate(
+  List<CharacterPassage> pieces,
+  int index,
+  String quote,
+  bool name,
+) {
+  final source = pieces[index];
+  final position = source.text.indexOf(quote);
+  if (position >= 0) {
+    if (!name && source.text.indexOf(quote, position + 1) >= 0) return null;
+    return (passage: source, local: position, quote: quote);
+  }
+  final pattern = StringBuffer();
+  for (final match in RegExp(
+    r'''\s+|["“”«»]|['‘’]|[—–-]|[^\s"“”«»'‘’—–-]+''',
+  ).allMatches(quote)) {
+    final part = match[0]!;
+    if (part.trim().isEmpty) {
+      pattern.write(r'\s+');
+    } else if ('“”"«»'.contains(part)) {
+      pattern.write(r'["“”«»]');
+    } else if ("‘’'".contains(part)) {
+      pattern.write("['‘’]");
+    } else if ('—–-'.contains(part)) {
+      pattern.write('[—–-]');
+    } else {
+      pattern.write(RegExp.escape(part));
+    }
+  }
+  final expression = RegExp(pattern.toString(), unicode: true);
+  _Evidence? found;
+  for (final piece in pieces) {
+    if (piece != source && quote.length < 10) continue;
+    for (final hit in expression.allMatches(piece.text)) {
+      if (found != null) return null;
+      found = (passage: piece, local: hit.start, quote: hit[0]!);
+    }
+  }
+  return found;
+}
+
 class CharacterExtraction {
   const CharacterExtraction(this.document, this.resolve);
   final CharacterDocument document;
@@ -36,28 +85,31 @@ class CharacterExtraction {
         if ((item['kind'] == 'person') != people) continue;
         final kind = Discovery.values.byName(item['kind']);
         final index = item['passage'] as int;
-        final quote = (item['quote'] as String).trim();
+        final supplied = (item['quote'] as String).trim();
         final description = (item['description'] as String).trim();
         final id = item['person'] as String;
         if (index < 0 ||
             index >= block.length ||
-            quote.isEmpty ||
-            quote.length > 400 ||
+            supplied.isEmpty ||
+            supplied.length > 400 ||
             description.isEmpty ||
             description.length > 400 ||
             id.isEmpty) {
           rejected++;
           continue;
         }
-        final p = block[index];
-        final local = p.text.indexOf(quote);
-        if (local < 0 ||
-            (!people && p.text.indexOf(quote, local + 1) >= 0) ||
+        final evidence = _locate(block, index, supplied, people);
+        if (evidence == null ||
             ((people || kind == Discovery.alias) &&
-                !quote.toLowerCase().contains(description.toLowerCase()))) {
+                !evidence.quote.toLowerCase().contains(
+                  description.toLowerCase(),
+                ))) {
           rejected++;
           continue;
         }
+        final p = evidence.passage;
+        final local = evidence.local;
+        final quote = evidence.quote;
         final offset = p.offset + local;
         final at = p.start + local + quote.length;
         if (people) {
@@ -99,11 +151,6 @@ class CharacterExtraction {
         if (seen.add(entry.key)) entries.add(entry);
       }
     }
-    if (entries.isEmpty && rejected > 0) {
-      throw const FormatException(
-        'Claude no devolvió citas verificables. Reintenta el bloque.',
-      );
-    }
     entries.sort((a, b) => a.at.compareTo(b.at));
     if (entries.isNotEmpty) {
       final ranges = await resolve([
@@ -125,7 +172,7 @@ class CharacterExtraction {
       }
     }
     final usage = response['usage'] as Json;
-    return CharacterBlock(
+    final result = CharacterBlock(
       start,
       end,
       CharacterBlock.fingerprint(document.text.substring(start, end)),
@@ -136,5 +183,10 @@ class CharacterExtraction {
         'rejected': rejected,
       },
     );
+    if (entries.isEmpty && rejected > 0) {
+      result.usage['unverified'] = true;
+      throw UnverifiedEvidence(result);
+    }
+    return result;
   }
 }

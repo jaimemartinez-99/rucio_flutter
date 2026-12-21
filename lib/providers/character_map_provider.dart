@@ -88,6 +88,11 @@ class CharacterMapController extends ChangeNotifier {
   double get estimate => pending.length * CharacterExtraction.cost(12000, 8192);
   double retryCost = 0;
   int splits = 0;
+  bool get resuming =>
+      map.cursor > (map.versions.lastOrNull?.end ?? 0) && !rewound;
+  int get unverified => map.blocks
+      .where((b) => b.end <= visibleEnd && b.usage['unverified'] == true)
+      .length;
   double get spent => map.blocks
       .where((b) => b.end <= visibleEnd)
       .fold<double>(0, (sum, b) => sum + (b.usage['usd'] ?? 0));
@@ -154,6 +159,16 @@ class CharacterMapController extends ChangeNotifier {
     _refresh();
   }
 
+  bool _splitFirst() {
+    final smaller = CharacterDocument.split(pending.first);
+    if (smaller.isEmpty) return false;
+    pending.replaceRange(0, 1, smaller);
+    splits++;
+    total++;
+    _refresh();
+    return true;
+  }
+
   Future<void> generate([String? name]) async {
     final doc = document;
     if (doc == null || running || loading || !canCreate) return;
@@ -163,8 +178,9 @@ class CharacterMapController extends ChangeNotifier {
     running = true;
     stopping = false;
     error = null;
-    completed = 0;
-    total = pending.length;
+    completed = map.blocks.length;
+    total = completed + pending.length;
+    var retryEnd = 0;
     splits = 0;
     _refresh();
     try {
@@ -193,15 +209,20 @@ class CharacterMapController extends ChangeNotifier {
             );
             retryCost += fee;
           }
-          final smaller = CharacterDocument.split(pieces);
-          if (smaller.isEmpty) rethrow;
-          pending.replaceRange(0, 1, smaller);
-          splits++;
-          total++;
-          _refresh();
+          if (!_splitFirst()) rethrow;
           continue;
         }
-        final block = await processor.validate(pieces, entries, response);
+        CharacterBlock block;
+        try {
+          block = await processor.validate(pieces, entries, response);
+        } on UnverifiedEvidence catch (e) {
+          if (pieces.first.start >= retryEnd && _splitFirst()) {
+            retryEnd = pieces.last.end;
+            retryCost += e.block.usage['usd'] as double;
+            continue;
+          }
+          block = e.block;
+        }
         if (retryCost > 0) {
           block.usage['retry_usd'] = retryCost;
           block.usage['usd'] += retryCost;

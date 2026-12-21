@@ -12,6 +12,7 @@ class MemoryStore implements CharacterStore {
   final failures = <FunctionException>[];
   final texts = <String>[];
   bool failSecond = true;
+  final unverifiable = <int>{};
   Json? local;
 
   @override
@@ -51,7 +52,15 @@ class MemoryStore implements CharacterStore {
     if (failSecond && calls == 2) throw Exception();
     return {
       'entries': [
-        if (calls == 1) ...[
+        if (unverifiable.contains(calls))
+          {
+            'kind': 'person',
+            'person': 'n1',
+            'description': 'Inventado',
+            'quote': 'Inventado',
+            'passage': 0,
+          }
+        else if (calls == 1) ...[
           {
             'kind': 'person',
             'person': 'n1',
@@ -100,6 +109,49 @@ CharacterSession session(String text) => (
 const sample = 'Luz, hermana de Pablo, se muda a Madrid.';
 
 void main() {
+  test(
+    'Resumes at block 19, splits unverified evidence once, omits fabricated claims and saves the rest',
+    () async {
+      final store = MemoryStore()
+        ..failSecond = false
+        ..unverifiable.addAll([1, 2, 3]);
+      const part = 'El viento bajaba de las montañas. ';
+      final chapter = part * 300;
+      for (var i = 0; i < 18; i++) {
+        store.saved.blocks.add(
+          CharacterBlock(
+            i * chapter.length,
+            (i + 1) * chapter.length,
+            CharacterBlock.fingerprint(chapter),
+            [],
+            {'usd': 0.0},
+          ),
+        );
+      }
+      final tail = part * 820;
+      final state = CharacterMapController(session(chapter * 18 + tail), store);
+      await state.load(wholeBook: true);
+      expect(state.resuming, isTrue);
+      final remaining = state.pending.length;
+      await state.generate();
+      expect(state.error, isNull);
+      expect(state.splits, 1);
+      expect(state.unverified, 2);
+      expect(state.rejected, 2);
+      expect(state.entries, isEmpty);
+      expect(state.completed, 18 + remaining + 1);
+      expect(store.texts.skip(1).join(), tail);
+      expect(store.calls, remaining + 2);
+      expect(state.spent, closeTo(store.calls * 0.000045, 1e-10));
+      expect(
+        store.saved.versions.single.end,
+        chapter.length * 18 + tail.length,
+      );
+      await state.load(wholeBook: true);
+      expect(state.pending, isEmpty);
+      expect(state.unverified, 2);
+    },
+  );
   test(
     'Insufficient credits leave the cursor in place and never retry automatically',
     () async {

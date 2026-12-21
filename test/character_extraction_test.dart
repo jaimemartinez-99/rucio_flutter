@@ -43,6 +43,50 @@ void main() {
     expect(result.entries.last.cfi, 'epubcfi(17)');
     expect(result.usage['rejected'], 4);
   });
+  test(
+    'Recovers the exact EPUB quote with normalized whitespace and punctuation only inside this block',
+    () async {
+      final book = document([
+        'Luz',
+        'Antes. —Dijo: «Buenos\n\ndías» y salió.',
+        'Después.',
+      ]);
+      final response =
+          await CharacterExtraction(
+            book,
+            (refs) async => [
+              for (final ref in refs)
+                'epubcfi(${ref['section']}/${ref['offset']})',
+            ],
+          ).validate(book.pending(0).single, [], {
+            'entries': [
+              name,
+              {...event, 'quote': '-Dijo: "Buenos días"'},
+            ],
+            'usage': usage,
+          });
+      final found = response.entries.last;
+      expect(found.cfi, 'epubcfi(1/7)');
+      expect(found.quote, '—Dijo: «Buenos\n\ndías»');
+      expect(found.at, book.text.indexOf(' y salió'));
+    },
+  );
+  test('A mismatched passage must not select an ambiguous quote', () async {
+    final book = document(['Luz', 'Vuelve a casa.', 'Vuelve a casa.']);
+    final response =
+        await CharacterExtraction(
+          book,
+          (refs) async => ['epubcfi(0)'],
+        ).validate(book.pending(0).single, [], {
+          'entries': [
+            name,
+            {...event, 'quote': 'Vuelve a casa.'},
+          ],
+          'usage': usage,
+        });
+    expect(response.entries, hasLength(1));
+    expect(response.usage['rejected'], 1);
+  });
   test('Never advance when all evidence is fabricated', () {
     expect(
       validator.validate(block, [], {

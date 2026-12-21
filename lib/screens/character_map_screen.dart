@@ -225,7 +225,15 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                         : 'Se enviará a Claude el texto pendiente hasta el inicio de esta página, incluidas las páginas saltadas.',
                   ),
                 if (state.map.cursor > 0 && paid)
-                  const Text('Se reutilizarán los bloques ya guardados.'),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      '${state.map.blocks.length} bloques guardados · ${state.pending.length} pendientes. Se continuará desde el bloque ${state.map.blocks.length + 1}.',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
               ] else
                 Text(
                   state.limit == 0
@@ -261,7 +269,11 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                       },
                 icon: const Icon(Icons.hub_outlined),
                 label: Text(
-                  paid || !state.canCreate ? 'Generar mapa' : 'Guardar mapa',
+                  paid && state.resuming
+                      ? 'Reanudar mapa'
+                      : paid || !state.canCreate
+                      ? 'Generar mapa'
+                      : 'Guardar mapa',
                 ),
               ),
               TextButton(
@@ -431,7 +443,7 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
             if (state.running) ...[
               if (state.splits > 0)
                 const Text(
-                  'Se han dividido los bloques largos para continuar el análisis.',
+                  'Se ha dividido un bloque para comprobar fragmentos más cortos.',
                 ),
               LinearProgressIndicator(
                 value: state.total == 0 ? null : state.completed / state.total,
@@ -458,6 +470,13 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                 Text(
                   '${cast.names.length} personajes · ${cast.latest.length} vínculos · ${state.spent.toStringAsFixed(4)} USD',
                   textAlign: TextAlign.center,
+                ),
+              if (state.unverified > 0)
+                Text(
+                  'Bloques sin citas verificables: ${state.unverified}. Se excluyeron sus datos.',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
                 ),
               if (state.rejected > 0)
                 Text(
