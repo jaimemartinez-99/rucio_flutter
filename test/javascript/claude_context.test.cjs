@@ -104,3 +104,16 @@ test('Invalid CFIs, failed chapters and oversized prefixes fail without partial 
   const failed = fixture(t, [{ text: '<p>Missing text.</p>', fail: true }, '<p>Now.</p>']);
   await assert.rejects(failed.reader.read(point(failed.sections[1], 'p', 4)), /Load failed/);
 });
+test('Map references resolve to the original range across markup, whitespace and Unicode', async t => {
+  const { reader, sections, CFI } = fixture(t, ['<p>Antes.</p>', '<p>  Luz  🌙 <em>tenía</em>   ojos verdes. Futuro</p>']);
+  const s = sections[1];
+  const r = s.document.createRange();
+  r.setStart(s.document.querySelector('p').lastChild, 15);
+  r.collapse(true);
+  const cfi = s.cfiFromRange(r);
+  const ref = {section: 1, offset: 4, quote: '🌙 tenía ojos verdes'};
+  const {ranges} = await reader.read(cfi, [ref]);
+  assert.equal(new CFI(ranges[0]).toRange(s.document).toString(), '🌙 tenía   ojos verdes');
+  await assert.rejects(reader.read(cfi, [{...ref, quote: ref.quote + '. Futuro'}]));
+  await assert.rejects(reader.read(cfi, [{...ref, section: 2}]));
+});

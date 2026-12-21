@@ -136,7 +136,7 @@ List<String> _tokens(String text) => _words
     .map(_stem)
     .toList();
 
-int? _chapterAt(String text, int offset) {
+int? readingChapterAt(String text, int offset) {
   int? chapter;
   final headings = RegExp(
     r'(?:^|\n)\s*(?:cap[ií]tulo|chapter|chapitre)\s+(\d+|[IVXLCDM]+)\b',
@@ -202,7 +202,7 @@ _ReadingIndex _buildIndex(List<ClaudeContextSection> sections) {
       final part = text.substring(start, end);
       if (part.trim().isNotEmpty) {
         chunks.add(
-          _Chunk(sectionIndex, start, end, part, _chapterAt(text, start)),
+          _Chunk(sectionIndex, start, end, part, readingChapterAt(text, start)),
         );
       }
       start = end;

@@ -533,13 +533,13 @@
     function addNoteSelection() { sendSelectionAction('note'); }
     function askClaudeSelection() { sendSelectionAction('claude'); }
     var claudeContextReader;
-    async function requestClaudeContext(requestId, cfi) {
+    async function requestClaudeContext(requestId, cfi, refs) {
       try {
         if (!claudeContextReader) claudeContextReader = RucioClaudeContext.create({
           book: book,
           CFI: ePub.CFI
         });
-        var context = await claudeContextReader.read(cfi);
+        var context = await claudeContextReader.read(cfi, refs);
         postToFlutter('ClaudeContext', JSON.stringify({ requestId: requestId, context: context }));
       } catch (error) {
         postToFlutter('ClaudeContext', JSON.stringify({ requestId: requestId, error: error.message || 'No se pudo extraer el texto leído.' }));
