@@ -103,8 +103,8 @@ class CharacterMap {
     List<CharacterBlock>? blocks,
     Map<String, Offset>? positions,
     List<CharacterVersion>? versions,
-  }) : versions = versions ?? [],
-       blocks = blocks ?? [],
+  }) : versions = [...?versions]..sort((a, b) => a.end.compareTo(b.end)),
+       blocks = [...?blocks]..sort((a, b) => a.start.compareTo(b.start)),
        positions = positions ?? {};
 
   final List<CharacterVersion> versions;

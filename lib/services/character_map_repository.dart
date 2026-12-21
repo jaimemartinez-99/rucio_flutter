@@ -70,7 +70,7 @@ class CharacterMapRepository implements CharacterStore {
         .from('character_blocks')
         .select('start_offset,end_offset,digest,entries,usage')
         .match(scope)
-        .order('start_offset')
+        .order('start_offset', ascending: true)
         .timeout(const Duration(seconds: 10));
     final positions = await database
         .from('character_positions')
@@ -81,7 +81,7 @@ class CharacterMapRepository implements CharacterStore {
         .from('character_versions')
         .select('end_offset,title,whole_book,positions,created_at')
         .match(scope)
-        .order('end_offset')
+        .order('end_offset', ascending: true)
         .timeout(const Duration(seconds: 10));
     return CharacterMap(
       versions: versions.map(CharacterVersion.fromJson).toList(),
