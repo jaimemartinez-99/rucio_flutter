@@ -21,6 +21,8 @@ import 'package:rucio_flutter/widgets/claude_chat_sheet.dart';
 import 'package:rucio_flutter/models/claude_mode.dart';
 import 'package:rucio_flutter/services/claude_service.dart';
 import 'support/fake_claude_service.dart';
+import 'package:rucio_flutter/services/character_map_repository.dart';
+import 'character_map_provider_test.dart' show MemoryStore, sample;
 
 class FakeReaderWebView implements ReaderWebView {
   final events = StreamController<ReaderWebMessage>.broadcast(sync: true);
@@ -60,7 +62,9 @@ class FakeReaderWebView implements ReaderWebView {
             if (claudeError != null)
               'error': claudeError
             else
-              'context': claudeContext,
+              'context': script.contains('"quote"')
+                  ? {'ranges': List.generate(4, (i) => 'epubcfi($i)')}
+                  : claudeContext,
           }),
         ),
       );
@@ -185,6 +189,7 @@ Future<RecordingHighlights> openReader(
   FakeReaderWebView view,
   Size size, {
   bool completed = false,
+  MemoryStore? store,
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = size;
@@ -195,6 +200,8 @@ Future<RecordingHighlights> openReader(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        if (store != null)
+          characterStoreProvider.overrideWith((ref, id) => store),
         claudeServiceProvider.overrideWithValue(FakeClaudeService()),
         readerContentLoaderProvider.overrideWithValue(
           FakeContentLoader(completed),
@@ -217,6 +224,52 @@ Future<RecordingHighlights> openReader(
 }
 
 void main() {
+  for (final width in [360.0, 1200.0]) {
+    testWidgets(
+      'Reader map confirms cost, opens evidence and returns at $width',
+      (tester) async {
+        final store = MemoryStore();
+        final view = FakeReaderWebView()
+          ..claudeContext = {
+            'cutoffCfi': 'epubcfi(4)',
+            'sections': [
+              {'href': 'one', 'text': sample},
+            ],
+          };
+        await openReader(tester, view, Size(width, 840), store: store);
+        view.events.add(
+          const ReaderWebMessage(
+            'Relocated',
+            '{"cfi":"epubcfi(4)","percentage":32}',
+          ),
+        );
+        await tester.pump();
+        Future<void> tap(String label) async {
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+
+        await tester.tap(find.byTooltip('Herramientas de lectura'));
+        await tester.pumpAndSettle();
+        await tap('Mapa de personajes');
+        await tap('Generar mapa');
+        expect(find.textContaining('USD'), findsOneWidget);
+        await tap('Cancelar');
+        expect(store.calls, 0);
+        await tap('Generar mapa');
+        await tap('Analizar');
+        expect(store.calls, 1);
+        await tap('Luz');
+        await tap('Se muda a Madrid.');
+        expect(find.text('«se muda a Madrid»'), findsOneWidget);
+        await tap('Ir al texto');
+        expect(view.scripts.last, startsWith('goToSearchResult'));
+        await tap('Volver a la lectura');
+        expect(view.scripts.last, 'goToCfi("epubcfi(4)")');
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
   testWidgets(
     'Completed books keep the saved page and show a full green bar after relocation',
     (tester) async {
