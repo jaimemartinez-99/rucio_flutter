@@ -16,6 +16,12 @@ Deno.test("count bounds prevent paid requests", async () => {
 Deno.test("schema and fixed model, no web, record actual usage", async () => {
   const result = await extract({}, "test", (url, init) => {
     const body = JSON.parse(String(init?.body));
+    const items = body.output_config.format.schema.properties.entries.items;
+    if (
+      !items.required.includes("distinct_from") ||
+      !items.required.includes("role") ||
+      items.properties.role.enum.join(",") !== ",parent,child,spouse,sibling"
+    ) throw new Error("identity schema");
     if (
       body.tools || body.model !== "claude-haiku-5-5" ||
       body.output_config.effort !== "low" ||

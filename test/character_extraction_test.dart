@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rucio_flutter/models/character_map.dart';
 import 'package:rucio_flutter/services/character_extraction.dart';
 import 'character_document_test.dart' show document;
 
@@ -24,6 +25,94 @@ void main() {
     'passage': 0,
   };
   const usage = {'input': 500, 'output': 300};
+  test(
+    'La filiación explícita puede introducir una homónima sin fusionar sus fichas',
+    () async {
+      const quote = 'Luz llamó Luz a su hija.';
+      final book = document([quote]);
+      final result =
+          await CharacterExtraction(
+            book,
+            (refs) async => List.filled(refs.length, 'epubcfi(1)'),
+          ).validate(
+            book.pending(0).single,
+            [
+              const CharacterEntry({
+                'kind': 'person',
+                'person': 'a',
+                'description': 'Luz',
+                'at': 0,
+              }),
+            ],
+            {
+              'entries': [
+                {...name, 'quote': quote, 'distinct_from': 'a'},
+                {
+                  ...event,
+                  'kind': 'relationship',
+                  'target': 'a',
+                  'role': 'child',
+                  'description': 'Hija de',
+                  'quote': quote,
+                },
+                {
+                  ...event,
+                  'kind': 'relationship',
+                  'target': 'a',
+                  'role': 'parent',
+                  'description': 'Hija de',
+                  'quote': quote,
+                },
+                {...name, 'person': 'n2', 'distinct_from': 'a'},
+                {
+                  ...name,
+                  'person': 'n3',
+                  'distinct_from': 'missing',
+                  'quote': quote,
+                },
+              ],
+              'usage': usage,
+            },
+          );
+      final child = result.entries.singleWhere(
+        (e) => e.kind == Discovery.person,
+      );
+      final link = result.entries.singleWhere(
+        (e) => e.kind == Discovery.relationship,
+      );
+      expect(child.person, isNot('a'));
+      expect(link.person, child.person);
+      expect(link.target, 'a');
+      expect(link.data['role'], 'child');
+      expect(result.usage['rejected'], 3);
+    },
+  );
+  test(
+    'El nombre por sí solo no reasigna un evento a una ficha anterior',
+    () async {
+      final result = await validator.validate(
+        block,
+        [
+          const CharacterEntry({
+            'kind': 'person',
+            'person': 'a',
+            'description': 'Luz',
+            'at': 0,
+          }),
+        ],
+        {
+          'entries': [
+            name,
+            event,
+            {...event, 'person': 'a', 'description': 'Dato explícito'},
+          ],
+          'usage': usage,
+        },
+      );
+      expect(result.entries.single.description, 'Dato explícito');
+      expect(result.usage['rejected'], 2);
+    },
+  );
   test('Evidence must belong to a real character and a real passage', () async {
     final result = await validator.validate(block, [], {
       'entries': [

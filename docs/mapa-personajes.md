@@ -18,6 +18,14 @@ Rucio verifica el CFI del inicio de la página al abrir el mapa. El texto se obt
 
 Cada bloque contiene hasta 12 000 unidades UTF-16 del texto normalizado. Se agregan nombres conocidos y pasajes de apoyo recuperados con BM25 solo del texto anterior. El modelo recibe bloques sucesivos y puede omitir información, confundir homónimos o interpretar mal una cita. Rucio rechaza pasajes y personajes inexistentes, verifica el texto literal y genera los rangos CFI en el EPUB. Una cita comprobada no garantiza que la conclusión sea correcta.
 
+### Identidad y parentescos
+
+Para nuevos bloques, Rucio da prioridad a los homónimos y envía a Claude fichas breves de personajes mencionados, con su primera aparición, últimos acontecimientos y vínculos familiares sin disputas. Solo utiliza información anterior al bloque. Estas pistas se incluyen en la misma petición y pueden aumentar los tokens de entrada. Si dos personas se llaman igual, el modelo debe distinguirlas con una cita e indicar la otra identidad. Rucio comprueba que la etiqueta de parentesco concuerde con la dirección declarada.
+
+Al abrir cualquier mapa, Rucio agrupa las citas por pareja y compara filiación, matrimonio y hermandad en ambas direcciones. Si hay contradicciones, solo dibuja un vínculo familiar cuando tiene al menos dos citas distintas, sin contar interpretaciones, y al menos el doble de apoyo que la alternativa siguiente. Es una heurística que puede equivocarse si la historia tiene parentescos poco habituales o si el modelo repite el mismo error. **Revisar vínculos en duda** abre la lista de parejas afectadas. Sus fichas conservan las referencias descartadas para poder consultar el texto original.
+
+Esta revisión local no modifica los bloques guardados ni solicita otra extracción. Tampoco crea relaciones ausentes a partir de otros vínculos.
+
 ## Datos y coste
 
 Cada bloque confirmado se guarda en una fila de rucio.character_blocks con los descubrimientos en JSONB, los intervalos, el resumen SHA-256 del texto, las citas cortas y el consumo. La clave por cuenta, libro e inicio evita guardar dos versiones del mismo bloque. Rucio guarda el nombre, las coordenadas y el límite de cada versión en rucio.character_versions, con compatibilidad con los mapas anteriores de rucio.character_positions. Estas tablas tienen RLS y borrado en cascada con el libro. La caché local se guarda en el directorio de soporte de la aplicación.

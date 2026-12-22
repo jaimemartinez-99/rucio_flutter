@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:math';
 
 import '../models/character_map.dart';
 import '../models/claude_reading_context.dart';
+import 'character_relationships.dart';
 import 'claude_retrieval_service.dart';
 
 class CharacterPassage {
@@ -91,18 +93,119 @@ class CharacterDocument {
     ];
   }
 
+  static List<Json> _profiles(
+    List<CharacterEntry> history,
+    Iterable<String> ids,
+    int budget,
+  ) {
+    final relationships = CharacterRelationships(history);
+    final people = {
+      for (final e in history.where((e) => e.kind == Discovery.person))
+        e.person: e,
+    };
+    final result = <Json>[];
+    for (final id in ids) {
+      final person = people[id];
+      if (person == null) continue;
+      final links = <List<String>>[];
+      for (final entry in relationships.latest.entries) {
+        final e = entry.value;
+        if (e.inferred ||
+            relationships.disputed.contains(entry.key) ||
+            (id != e.person && id != e.target)) {
+          continue;
+        }
+        final role = FamilyRole.fromEntry(e);
+        if (role == null) continue;
+        final other = people[id == e.person ? e.target : e.person];
+        if (other == null || other.description.length > 100) continue;
+        links.add([
+          (id == e.person ? role : role.inverse).name,
+          other.person,
+          other.description,
+        ]);
+        if (links.length == 4) break;
+      }
+      final event = history.reversed
+          .where(
+            (e) =>
+                e.person == id &&
+                e.kind == Discovery.event &&
+                !e.inferred &&
+                e.description.length <= 180,
+          )
+          .firstOrNull;
+      final profile = <String, dynamic>{
+        'id': id,
+        'name': person.description,
+        if (person.data['section'] != null) 'first': person.reference,
+        if (links.isNotEmpty) 'family': links,
+        if (event != null) 'last_event': event.description,
+      };
+      final size = jsonEncode(profile).length;
+      if (size > budget) continue;
+      budget -= size;
+      result.add(profile);
+      if (result.length == 10) break;
+    }
+    return result;
+  }
+
+  static final _word = RegExp(r'\p{L}+', unicode: true);
+  static const _titles = {
+    'señor',
+    'señora',
+    'señorita',
+    'sr',
+    'sra',
+    'don',
+    'doña',
+    'mr',
+    'mrs',
+    'miss',
+    'la',
+    'el',
+    'de',
+    'del',
+  };
+
   Future<Json> request(
     List<CharacterPassage> block,
     List<CharacterEntry> entries,
   ) async {
-    final recent = entries.reversed.where(
+    final history = entries.where((e) => e.at <= block.first.start).toList();
+    final recent = history.reversed.where(
       (e) => e.kind == Discovery.person || e.kind == Discovery.alias,
     );
     final content = block.map((p) => p.text).join(' ');
     final names = recent.toList();
-    final selected = names
-        .where((e) => content.contains(e.description.split(' ').first))
-        .toList();
+    final words = _word
+        .allMatches(content.toLowerCase())
+        .map((m) => m[0]!)
+        .toSet();
+    final matches = <String, Set<String>>{};
+    for (final e in names) {
+      for (final token in _word.allMatches(e.description.toLowerCase())) {
+        final word = token[0]!;
+        if (!_titles.contains(word) && words.contains(word)) {
+          (matches[word] ??= {}).add(e.person);
+        }
+      }
+    }
+    final mentioned = matches.values.expand((ids) => ids).toSet();
+    final ambiguous = matches.values
+        .where((ids) => ids.length > 1)
+        .expand((ids) => ids)
+        .toSet();
+    final selected = [
+      ...names.where(
+        (e) => ambiguous.contains(e.person) && e.kind == Discovery.person,
+      ),
+      ...names.where(
+        (e) => mentioned.contains(e.person) && e.kind == Discovery.person,
+      ),
+      ...names.where((e) => mentioned.contains(e.person)),
+    ];
     final known = {...selected, ...names}
         .where((e) => e.description.length <= 100)
         .take(content.length < 3000 ? 12 : 40)
@@ -137,6 +240,12 @@ class CharacterDocument {
     }
     return {
       'known': known,
+      if (mentioned.isNotEmpty)
+        'profiles': _profiles(
+          history,
+          known.map((p) => p.first).where(mentioned.contains).toSet(),
+          content.length < 3000 ? 900 : 2600,
+        ),
       'previous': previous,
       'passages': [
         for (var i = 0; i < block.length; i++) {'id': i, 'text': block[i].text},

@@ -15,6 +15,50 @@ CharacterDocument document(List<String> texts) => CharacterDocument(
 );
 
 void main() {
+  test(
+    'Las pistas de identidad separan homónimas sin revelar el futuro',
+    () async {
+      final doc = document(['Ana y Raúl tuvieron una hija.', 'Ana regresó.']);
+      final block = doc.pending(doc.starts[1]).single;
+      CharacterEntry entry(
+        String kind,
+        String person,
+        String description, {
+        String target = '',
+        int at = 1,
+      }) => CharacterEntry({
+        'kind': kind,
+        'person': person,
+        'description': description,
+        'at': at,
+        'target': target,
+        'section': 0,
+      });
+      final request = await doc.request(block, [
+        entry('person', 'a', 'Doña Ana'),
+        entry('person', 'b', 'Raúl'),
+        entry('person', 'c', 'Ana'),
+        entry('relationship', 'a', 'Esposa de', target: 'b'),
+        entry('relationship', 'b', 'Padre de', target: 'c'),
+        entry('event', 'c', 'Nació en verano.'),
+        entry('person', 'd', 'Ana del futuro', at: doc.text.length),
+        entry('event', 'c', 'Secreto', at: doc.text.length),
+      ]);
+      final profiles = {
+        for (final p in request['profiles'] as List) p['id']: p,
+      };
+      expect(profiles.keys, unorderedEquals(['a', 'c']));
+      expect(profiles['a']['family'], [
+        ['spouse', 'b', 'Raúl'],
+      ]);
+      expect(profiles['c']['family'], [
+        ['child', 'b', 'Raúl'],
+      ]);
+      expect(profiles['c']['last_event'], 'Nació en verano.');
+      expect(request.toString(), isNot(contains('futuro')));
+      expect(request.toString(), isNot(contains('Secreto')));
+    },
+  );
   test('Analysis resumes inside sections without gaps or broken Unicode', () {
     final doc = document(['Luz. ' * 900, 'a' * 299 + '🌙' * 7000, 'fin']);
     final chunks = doc.pending(14, size: 300);

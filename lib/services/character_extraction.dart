@@ -1,6 +1,7 @@
 import '../models/character_map.dart';
 import '../models/claude_mode.dart';
 import 'character_document.dart';
+import 'character_relationships.dart';
 import 'claude_retrieval_service.dart';
 
 typedef RangeResolver = Future<List<String>> Function(List<Json> refs);
@@ -117,8 +118,17 @@ class CharacterExtraction {
           final matches = existing.keys.where(
             (key) => existing[key]!.toLowerCase() == description.toLowerCase(),
           );
-          if (matches.length == 1) {
-            ids[id] = matches.first;
+          final distinct = item['distinct_from'] as String? ?? '';
+          if (distinct.isNotEmpty) {
+            final other = ids[distinct];
+            if (other == null ||
+                (matches.isNotEmpty && !matches.contains(other)) ||
+                quote.toLowerCase() == description.toLowerCase()) {
+              rejected++;
+              continue;
+            }
+          } else if (matches.isNotEmpty) {
+            rejected++;
             continue;
           }
           final stable = 'p${start}_${entries.length}';
@@ -132,12 +142,19 @@ class CharacterExtraction {
           rejected++;
           continue;
         }
+        final label = relation ? FamilyRole.fromLabel(description) : null;
+        final suppliedRole = item['role'] as String? ?? '';
+        if (suppliedRole.isNotEmpty && suppliedRole != label?.name) {
+          rejected++;
+          continue;
+        }
         final entry = CharacterEntry({
           'kind': kind.name,
           'person': person,
           'target': target,
           'description': description,
           'category': item['category'],
+          if (label != null) 'role': label.name,
           'inferred': item['inferred'] == true,
           'quote': quote,
           'section': p.section,
