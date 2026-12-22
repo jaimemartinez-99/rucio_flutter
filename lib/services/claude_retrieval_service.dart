@@ -26,6 +26,77 @@ class ClaudeRetrievalService {
   }
 }
 
+const _chunkSize = 1400;
+const _paragraphBreak = '\n\n';
+
+class ReadingPrefixIndex {
+  ReadingPrefixIndex(this._source);
+  final List<ClaudeContextSection> _source;
+  final _index = _ReadingIndex();
+  int _keep = 0;
+  ({int size, Future<List<_Chunk>?> chunks})? _next;
+
+  void prepare(int section, int offset, int size) {
+    if (_next?.size == size || _index.characters == size) return;
+    final last = _keep == 0 || size < _index.characters
+        ? null
+        : _index.chunks[_keep - 1];
+    final first = last?.sectionIndex ?? 0;
+    final texts = [
+      for (var i = first; i < section; i++) _source[i].text,
+      if (offset > 0) _source[section].text.substring(0, offset),
+    ];
+    _next = (size: size, chunks: _prepare(texts, first, last?.end ?? 0));
+  }
+
+  static Future<List<_Chunk>?> _prepare(
+    List<String> texts,
+    int first,
+    int start,
+  ) async {
+    try {
+      return await compute(_chunkText, (texts, first, start));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<ClaudeRetrieval> retrieve(
+    int section,
+    int offset,
+    int size,
+    String query, {
+    required int maxCharacters,
+  }) async {
+    if (_index.characters != size) {
+      prepare(section, offset, size);
+      final work = _next!;
+      final chunks = await work.chunks;
+      if (chunks == null) {
+        _next = null;
+        throw StateError('No se pudo preparar el contexto anterior del mapa.');
+      }
+      _index.replaceTail(
+        size < _index.characters ? 0 : _keep,
+        chunks,
+        size,
+        section + (offset > 0 ? 1 : 0),
+      );
+      _keep = _index.chunks.length;
+      while (_keep > 0) {
+        final last = _index.chunks[_keep - 1];
+        if (last.sectionIndex < section ||
+            last.start + _chunkSize + _paragraphBreak.length <= offset) {
+          break;
+        }
+        _keep--;
+      }
+      _next = null;
+    }
+    return _retrieve(_RetrievalRequest(_index, query, null, maxCharacters));
+  }
+}
+
 class _Chunk {
   _Chunk(this.sectionIndex, this.start, this.end, this.text, this.chapter) {
     final terms = _tokens(text);
@@ -33,8 +104,15 @@ class _Chunk {
     for (final term in terms) {
       frequencies[term] = (frequencies[term] ?? 0) + 1;
     }
+    for (final match in _properName.allMatches(text)) {
+      names.addAll(_tokens(match[1]!));
+    }
   }
 
+  static final _properName = RegExp(
+    r'[a-záéíóúñ,;:»”)]\s+([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)',
+  );
+  final List<String> names = [];
   final int sectionIndex;
   final int start;
   final int end;
@@ -45,36 +123,36 @@ class _Chunk {
 }
 
 class _ReadingIndex {
-  _ReadingIndex(this.chunks, this.characters, this.sections) {
-    var length = 0;
-    final nameCounts = <String, int>{};
-    for (final chunk in chunks) {
-      length += chunk.length;
-      for (final term in chunk.frequencies.keys) {
-        documents[term] = (documents[term] ?? 0) + 1;
-      }
-      for (final match in RegExp(
-        r'[a-záéíóúñ,;:»”)]\s+([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)',
-      ).allMatches(chunk.text)) {
-        for (final term in _tokens(match[1]!)) {
-          nameCounts[term] = (nameCounts[term] ?? 0) + 1;
-        }
-      }
+  final List<_Chunk> chunks = [];
+  int characters = 0;
+  int sections = 0;
+  final Map<String, int> documents = {};
+  final Map<String, int> nameCounts = {};
+  int _length = 0;
+  double get averageLength =>
+      chunks.isEmpty ? 1 : math.max(1, _length / chunks.length);
+
+  void _update(_Chunk chunk, int delta) {
+    _length += delta * chunk.length;
+    for (final term in chunk.frequencies.keys) {
+      documents[term] = (documents[term] ?? 0) + delta;
     }
-    names.addAll(
-      nameCounts.entries
-          .where((entry) => entry.value >= 2)
-          .map((entry) => entry.key),
-    );
-    averageLength = chunks.isEmpty ? 1 : math.max(1, length / chunks.length);
+    for (final term in chunk.names) {
+      nameCounts[term] = (nameCounts[term] ?? 0) + delta;
+    }
   }
 
-  final List<_Chunk> chunks;
-  final int characters;
-  final int sections;
-  final Map<String, int> documents = {};
-  final Set<String> names = {};
-  late final double averageLength;
+  void replaceTail(int keep, List<_Chunk> tail, int size, int count) {
+    while (chunks.length > keep) {
+      _update(chunks.removeLast(), -1);
+    }
+    for (final chunk in tail) {
+      _update(chunk, 1);
+      chunks.add(chunk);
+    }
+    characters = size;
+    sections = count;
+  }
 }
 
 class _RetrievalRequest {
@@ -108,21 +186,20 @@ final _stopWords = {
       .split(' '),
 };
 
+final _departure = RegExp(
+  r'^(?:huy|hui|huir|escap|fug|march|desaparec|abandon|flee|fled|runaway|leave|leaves|left)',
+);
+final _youth = RegExp(
+  r'^(?:joven|juventud|niño|niña|infancia|muchach|young|child|youth)',
+);
+final _suffix = RegExp(
+  r'(amientos|imientos|amiento|imiento|aciones|acion|amente|mente|ando|iendo|ados|adas|ado|ada|idos|idas|ido|ida|ing|ed|es|s)$',
+);
 String _stem(String word) {
-  if (RegExp(
-    r'^(?:huy|hui|huir|escap|fug|march|desaparec|abandon|flee|fled|runaway|leave|leaves|left)',
-  ).hasMatch(word)) {
-    return 'leave_event';
-  }
-  if (RegExp(
-    r'^(?:joven|juventud|niño|niña|infancia|muchach|young|child|youth)',
-  ).hasMatch(word)) {
-    return 'youth_stage';
-  }
+  if (_departure.hasMatch(word)) return 'leave_event';
+  if (_youth.hasMatch(word)) return 'youth_stage';
   if (word.length < 5) return word;
-  final suffix = RegExp(
-    r'(amientos|imientos|amiento|imiento|aciones|acion|amente|mente|ando|iendo|ados|adas|ado|ada|idos|idas|ido|ida|ing|ed|es|s)$',
-  ).firstMatch(word);
+  final suffix = _suffix.firstMatch(word);
   if (suffix != null && suffix.start >= 4) {
     return word.substring(0, suffix.start);
   }
@@ -170,18 +247,27 @@ int? readingChapterAt(String text, int offset) {
 }
 
 _ReadingIndex _buildIndex(List<ClaudeContextSection> sections) {
+  final texts = [for (final section in sections) section.text];
+  return _ReadingIndex()..replaceTail(
+    0,
+    _chunkText((texts, 0, 0)),
+    texts.fold<int>(0, (n, s) => n + s.length),
+    texts.length,
+  );
+}
+
+List<_Chunk> _chunkText((List<String>, int, int) input) {
+  final (texts, first, offset) = input;
   final chunks = <_Chunk>[];
-  var characters = 0;
-  for (var sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
-    final text = sections[sectionIndex].text;
-    characters += text.length;
-    var start = 0;
+  for (final (i, text) in texts.indexed) {
+    final sectionIndex = first + i;
+    var start = i == 0 ? offset : 0;
     while (start < text.length) {
-      var end = math.min(start + 1400, text.length);
+      var end = math.min(start + _chunkSize, text.length);
       if (end < text.length) {
-        final paragraph = text.lastIndexOf('\n\n', end);
+        final paragraph = text.lastIndexOf(_paragraphBreak, end);
         if (paragraph > start + 700) {
-          end = paragraph + 2;
+          end = paragraph + _paragraphBreak.length;
         } else {
           final sentence = RegExp(
             r'[.!?…][»”"\x27]?\s',
@@ -208,7 +294,7 @@ _ReadingIndex _buildIndex(List<ClaudeContextSection> sections) {
       start = end;
     }
   }
-  return _ReadingIndex(chunks, characters, sections.length);
+  return chunks;
 }
 
 Map<String, double> _queryTerms(String question, String? selection) {
@@ -276,7 +362,7 @@ ClaudeRetrieval _retrieve(_RetrievalRequest request) {
     final scores = <(int, double)>[];
     final entities = _tokens(
       request.question,
-    ).where(index.names.contains).toSet();
+    ).where((term) => (index.nameCounts[term] ?? 0) >= 2).toSet();
     for (final entity in entities) {
       terms[entity] = 2;
     }

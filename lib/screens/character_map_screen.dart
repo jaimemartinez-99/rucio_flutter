@@ -435,6 +435,7 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
   }
 
   Widget _status(CharacterMapController state, Cast cast) {
+    final remaining = state.remaining;
     final notice =
         state.error ??
         state.warning ??
@@ -472,12 +473,24 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      state.total == 0
-                          ? 'Guardando mapa…'
-                          : state.stopping
-                          ? 'Terminando bloque…'
-                          : 'Bloque ${(state.completed + 1).clamp(1, state.total)} de ${state.total}',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          state.completed == state.total
+                              ? 'Guardando mapa…'
+                              : state.stopping
+                              ? 'Terminando bloque…'
+                              : 'Bloque ${state.completed + 1} de ${state.total}',
+                        ),
+                        if (remaining != null)
+                          Text(
+                            remaining.inSeconds >= 90
+                                ? 'Quedan unos ${(remaining.inSeconds / 60).round()} min'
+                                : 'Tiempo restante ≈ ${remaining.inSeconds.clamp(1, 90)} s',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
                     ),
                   ),
                   TextButton(

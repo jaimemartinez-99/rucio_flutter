@@ -29,6 +29,12 @@ class CharacterDocument {
   }
 
   final ClaudeReadingContext context;
+  late final _prefix = ReadingPrefixIndex(context.sections);
+  void prepare(List<CharacterPassage> block) {
+    final first = block.first;
+    _prefix.prepare(first.section, first.offset, first.start);
+  }
+
   final starts = <int>[];
   late final String text;
 
@@ -214,26 +220,11 @@ class CharacterDocument {
     final previous = <String>[];
     if (block.first.start > 0 && known.isNotEmpty) {
       final first = block.first;
-      final earlier = ClaudeReadingContext(
-        cutoffCfi: context.cutoffCfi,
-        location: '',
-        boundaryLabel: '',
-        sections: [
-          ...context.sections.take(first.section),
-          if (first.offset > 0)
-            ClaudeContextSection(
-              href: '',
-              text: context.sections[first.section].text.substring(
-                0,
-                first.offset,
-              ),
-            ),
-        ],
-      );
-      final matches = await ClaudeRetrievalService().retrieve(
-        earlier,
+      final matches = await _prefix.retrieve(
+        first.section,
+        first.offset,
+        first.start,
         known.take(6).map((e) => e.last).join(' '),
-        null,
         maxCharacters: content.length < 3000 ? 800 : 2400,
       );
       previous.addAll(matches.passages.map((p) => p.text));

@@ -11,6 +11,8 @@ class MemoryStore implements CharacterStore {
   int calls = 0;
   final failures = <FunctionException>[];
   final texts = <String>[];
+  final requests = <Json>[];
+  final savedAtRequest = <int>[];
   bool failSecond = true;
   final unverifiable = <int>{};
   Json? local;
@@ -46,6 +48,8 @@ class MemoryStore implements CharacterStore {
 
   @override
   Future<Json> extract(Json input) async {
+    requests.add(input);
+    savedAtRequest.add(saved.blocks.length);
     calls++;
     texts.add((input['passages'] as List).map((p) => p['text']).join());
     if (failures.isNotEmpty) throw failures.removeAt(0);
@@ -109,6 +113,37 @@ CharacterSession session(String text) => (
 const sample = 'Luz, hermana de Pablo, se muda a Madrid.';
 
 void main() {
+  test(
+    'Prefetch keeps paid calls sequential and includes the last saved facts',
+    () async {
+      final store = MemoryStore()..failSecond = false;
+      final controller = CharacterMapController(
+        session('$sample ${"En la orilla caminaba Luz. " * 970}'),
+        store,
+      );
+      addTearDown(controller.dispose);
+      final estimates = <Duration>[];
+      controller.addListener(() {
+        final remaining = controller.remaining;
+        if (remaining != null) estimates.add(remaining);
+      });
+      await controller.load();
+      await controller.generate();
+      expect(controller.error, isNull);
+      expect(store.savedAtRequest, [0, 1, 2]);
+      expect(store.requests.first['known'], isEmpty);
+      expect(store.requests[1]['known'].toString(), contains('Luz'));
+      expect(store.requests[1]['profiles'].toString(), contains('Madrid'));
+      expect(estimates, hasLength(2));
+      expect(controller.remaining, isNull);
+      for (final block in store.saved.blocks) {
+        expect(
+          block.usage.keys,
+          containsAll(['prepare_ms', 'request_ms', 'validate_ms']),
+        );
+      }
+    },
+  );
   test(
     'Resumes at block 19, splits unverified evidence once, omits fabricated claims and saves the rest',
     () async {

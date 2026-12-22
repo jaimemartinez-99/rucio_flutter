@@ -82,6 +82,15 @@ class CharacterMapController extends ChangeNotifier {
   bool _closed = false;
   int completed = 0;
   int total = 0;
+  final _blockTimes = <int>[];
+  Duration? get remaining {
+    if (!running || stopping || pending.isEmpty || _blockTimes.isEmpty) {
+      return null;
+    }
+    final sum = _blockTimes.fold<int>(0, (n, t) => n + t);
+    return Duration(milliseconds: sum * pending.length ~/ _blockTimes.length);
+  }
+
   String? error;
   String? warning;
   bool get rewound => map.cursor > (document?.text.length ?? 0);
@@ -180,6 +189,8 @@ class CharacterMapController extends ChangeNotifier {
     error = null;
     completed = map.blocks.length;
     total = completed + pending.length;
+    _blockTimes.clear();
+    final elapsed = Stopwatch()..start();
     var retryEnd = 0;
     splits = 0;
     _refresh();
@@ -190,10 +201,13 @@ class CharacterMapController extends ChangeNotifier {
       );
       while (pending.isNotEmpty && !stopping && !_closed) {
         final pieces = pending.first;
+        final phase = Stopwatch()..start();
         final request = await doc.request(pieces, entries);
         if (stopping || _closed) break;
+        final prepared = phase.elapsedMilliseconds;
         final Json response;
         try {
+          if (pending.length > 1) doc.prepare(pending[1]);
           response = await store.extract(request);
         } on FunctionException catch (e) {
           final details = e.details;
@@ -212,6 +226,7 @@ class CharacterMapController extends ChangeNotifier {
           if (!_splitFirst()) rethrow;
           continue;
         }
+        final received = phase.elapsedMilliseconds;
         CharacterBlock block;
         try {
           block = await processor.validate(pieces, entries, response);
@@ -223,6 +238,11 @@ class CharacterMapController extends ChangeNotifier {
           }
           block = e.block;
         }
+        block.usage.addAll({
+          'prepare_ms': prepared,
+          'request_ms': received - prepared,
+          'validate_ms': phase.elapsedMilliseconds - received,
+        });
         if (retryCost > 0) {
           block.usage['retry_usd'] = retryCost;
           block.usage['usd'] += retryCost;
@@ -234,6 +254,9 @@ class CharacterMapController extends ChangeNotifier {
         pending.removeAt(0);
         completed++;
         await _cache();
+        _blockTimes.add(elapsed.elapsedMilliseconds);
+        if (_blockTimes.length > 5) _blockTimes.removeAt(0);
+        elapsed.reset();
         _refresh();
       }
       if (pending.isEmpty && !_closed) {
