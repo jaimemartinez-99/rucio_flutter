@@ -19,13 +19,16 @@ class CharacterDetails extends StatelessWidget {
   final ValueChanged<String> jump;
 
   Future<void> _evidence(BuildContext context, CharacterEntry e) async {
+    final warning = cast.relations.review.contains(e)
+        ? 'Hay citas que atribuyen vínculos incompatibles a estas personas. Este dato se conserva en la ficha y se oculta en el mapa.\n\n'
+        : '';
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Referencia · ${e.reference}'),
         content: SingleChildScrollView(
           child: SelectableText(
-            '«${e.quote}»',
+            '$warning«${e.quote}»',
             style: const TextStyle(height: 1.55, fontSize: 17),
           ),
         ),
@@ -108,6 +111,7 @@ class CharacterDetails extends StatelessWidget {
   }
 
   Widget _row(BuildContext context, CharacterEntry e) {
+    final needsReview = cast.relations.review.contains(e);
     final relation = e.kind == Discovery.relationship;
     final caption = relation
         ? '${cast.names[e.person]} · ${e.description} → ${cast.names[e.target]}'
@@ -120,8 +124,12 @@ class CharacterDetails extends StatelessWidget {
           : null,
       title: Text(caption, style: const TextStyle(fontSize: 15, height: 1.4)),
       subtitle: Text(
-        '${e.inferred ? "Interpretación · " : ""}${e.reference} · Ver referencia',
-        style: const TextStyle(color: Color(0xffb7aecb)),
+        '${needsReview ? "Vínculo en duda · " : ""}${e.inferred ? "Interpretación · " : ""}${e.reference} · Ver referencia',
+        style: TextStyle(
+          color: needsReview
+              ? const Color(0xfff2a65a)
+              : const Color(0xffb7aecb),
+        ),
       ),
       trailing: const Icon(Icons.format_quote_rounded),
       onTap: () => _evidence(context, e),

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/character_map_provider.dart';
 import '../models/character_map.dart';
+import '../services/character_relationships.dart';
 import '../widgets/character_details.dart';
 import '../widgets/character_graph.dart';
 
@@ -413,6 +414,26 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
     );
   }
 
+  Future<void> _review(Cast cast) async {
+    final pairs = {
+      for (final e in cast.relations.review) CharacterRelationships.pair(e): e,
+    };
+    final id = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('Vínculos con citas contradictorias'),
+        children: [
+          for (final e in pairs.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, e.person),
+              child: Text('${cast.names[e.person]} y ${cast.names[e.target]}'),
+            ),
+        ],
+      ),
+    );
+    if (mounted && id != null) _open(cast, id);
+  }
+
   Widget _status(CharacterMapController state, Cast cast) {
     final notice =
         state.error ??
@@ -470,6 +491,14 @@ class _CharacterMapScreenState extends ConsumerState<CharacterMapScreen> {
                 Text(
                   '${cast.names.length} personajes · ${cast.latest.length} vínculos · ${state.spent.toStringAsFixed(4)} USD',
                   textAlign: TextAlign.center,
+                ),
+              if (cast.relations.disputed.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () => _review(cast),
+                  icon: const Icon(Icons.warning_amber_rounded, size: 18),
+                  label: Text(
+                    'Revisar vínculos en duda (${cast.relations.disputed.length})',
+                  ),
                 ),
               if (state.unverified > 0)
                 Text(

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/character_map.dart';
+import '../services/character_relationships.dart';
 
 const connections = {
   'family': ('Familia', Color(0xffbb9af7)),
@@ -15,20 +16,28 @@ const connections = {
 };
 
 class Cast {
-  Cast(this.entries) {
+  Cast(this.entries) : relations = CharacterRelationships(entries) {
+    final idsByName = <String, List<String>>{};
     for (final e in entries) {
-      if (e.kind == Discovery.person) names[e.person] = e.description;
+      if (e.kind == Discovery.person) {
+        names[e.person] = e.description;
+        (idsByName[e.description.trim().toLowerCase()] ??= []).add(e.person);
+      }
       weight[e.person] = (weight[e.person] ?? 0) + 1;
       if (e.kind == Discovery.relationship) {
-        final pair = [e.person, e.target]..sort();
-        latest[pair.join('/')] = e;
         weight[e.target] = (weight[e.target] ?? 0) + 1;
       }
     }
+    for (final people in idsByName.values.where((group) => group.length > 1)) {
+      for (final (index, id) in people.indexed) {
+        names[id] = '${names[id]} · ${index + 1}';
+      }
+    }
   }
+  final CharacterRelationships relations;
   final List<CharacterEntry> entries;
   final names = <String, String>{};
-  final latest = <String, CharacterEntry>{};
+  Map<String, CharacterEntry> get latest => relations.latest;
   final weight = <String, int>{};
   List<CharacterEntry> about(String id) =>
       entries.where((e) => e.person == id || e.target == id).toList();
