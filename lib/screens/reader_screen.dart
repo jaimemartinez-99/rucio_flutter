@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/epub_footnote.dart';
+import 'character_map_screen.dart';
 import '../models/audio_page.dart';
 import '../models/claude_reading_context.dart';
 import '../providers/audiorucio_provider.dart';
@@ -55,6 +56,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   final _percentage = ValueNotifier<double>(0);
   double get _progress => _percentage.value;
   String? _currentCfi;
+  String? _referenceReturn;
   List<TocItem> _tocItems = [];
   bool _isLoading = true;
   String? _loadError;
@@ -291,6 +293,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           }
         case 'note':
           if (cfi != null && cfi.isNotEmpty) await _createNote(cfi, text);
+        case 'character':
+          await _openCharacterMap(lookup: text);
         case 'claude':
           _showClaudeChat(text, selectedCfi: cfi);
         case 'translate':
@@ -478,12 +482,49 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     );
   }
 
-  Future<ClaudeReadingContext> _requestClaudeContext(
-    String? cfi,
-    String location,
-    String boundary,
-    double capturedPercentage,
-  ) async {
+  Future<void> _openCharacterMap({String? lookup}) async {
+    final cutoff = _currentCfi;
+    final location = _claudeReadingContext;
+    final progress = _progress;
+    final target = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      useRootNavigator: false,
+      builder: (_) => Dialog.fullscreen(
+        child: CharacterMapScreen(
+          lookup: lookup,
+          session: (
+            book: widget.bookId,
+            completedBook:
+                lookup == null &&
+                (_readerContent?.book?.isCompleted == true || progress >= 100),
+            context: (whole) => _requestClaudeContext(
+              cutoff,
+              location,
+              whole ? 'Libro completo' : 'Hasta el inicio de la página actual',
+              progress,
+              whole: whole,
+            ),
+            resolver: (verified) => (refs) async {
+              final data = await _readPrefix(verified, refs: refs);
+              return (data['ranges'] as List).cast<String>();
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted || target == null) return;
+    setState(() => _referenceReturn ??= cutoff);
+    await _webViewController?.runJavaScript(
+      'goToSearchResult(${jsonEncode(target)})',
+    );
+  }
+
+  Future<Map<String, dynamic>> _readPrefix(
+    String? cfi, {
+    List<Map<String, dynamic>>? refs,
+    bool whole = false,
+  }) async {
     final controller = _webViewController;
     if (!mounted || controller == null || cfi == null || cfi.isEmpty) {
       throw StateError(
@@ -495,9 +536,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _claudeRequests[id] = request;
     try {
       final response = request.future.timeout(const Duration(seconds: 60));
+      final extra = whole
+          ? ', null, true'
+          : refs == null
+          ? ''
+          : ', ${jsonEncode(refs)}';
       unawaited(
         controller
-            .runJavaScript('requestClaudeContext($id, ${jsonEncode(cfi)})')
+            .runJavaScript(
+              'requestClaudeContext($id, ${jsonEncode(cfi)}$extra)',
+            )
             .catchError((Object error) {
               if (!request.isCompleted) {
                 request.completeError(
@@ -506,35 +554,42 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
               }
             }),
       );
-      final data = await response;
-      final book = _readerContent?.book;
-      final extractedPercentage = (data['percentage'] as num?)?.toDouble();
-      final spineIndex = data['spineIndex'] as int?;
-      final percentage =
-          extractedPercentage ??
-          (capturedPercentage > 0 || spineIndex == 0
-              ? capturedPercentage
-              : null);
-      return ClaudeReadingContext(
-        cutoffCfi: data['cutoffCfi'] as String,
-        sections: (data['sections'] as List)
-            .map(
-              (section) => ClaudeContextSection.fromJson(
-                section as Map<String, dynamic>,
-              ),
-            )
-            .toList(growable: false),
-        location: location,
-        boundaryLabel: boundary,
-        title: book?.title,
-        author: book?.author,
-        percentage: percentage,
-        chapterNumber: data['chapterNumber'] as int?,
-        spineIndex: spineIndex,
-      );
+      return await response;
     } finally {
       _claudeRequests.remove(id);
     }
+  }
+
+  Future<ClaudeReadingContext> _requestClaudeContext(
+    String? cfi,
+    String location,
+    String boundary,
+    double capturedPercentage, {
+    bool whole = false,
+  }) async {
+    final data = await _readPrefix(cfi, whole: whole);
+    final book = _readerContent?.book;
+    final extractedPercentage = (data['percentage'] as num?)?.toDouble();
+    final spineIndex = data['spineIndex'] as int?;
+    final percentage =
+        extractedPercentage ??
+        (capturedPercentage > 0 || spineIndex == 0 ? capturedPercentage : null);
+    return ClaudeReadingContext(
+      cutoffCfi: data['cutoffCfi'] as String,
+      sections: (data['sections'] as List)
+          .map(
+            (section) =>
+                ClaudeContextSection.fromJson(section as Map<String, dynamic>),
+          )
+          .toList(growable: false),
+      location: location,
+      boundaryLabel: boundary,
+      title: book?.title,
+      author: book?.author,
+      percentage: percentage,
+      chapterNumber: data['chapterNumber'] as int?,
+      spineIndex: spineIndex,
+    );
   }
 
   String get _claudeReadingContext {
@@ -886,6 +941,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                         switch (tool) {
                           case _ReaderTool.search:
                             _toggleSearch();
+                          case _ReaderTool.characters:
+                            _openCharacterMap();
                           case _ReaderTool.claude:
                             _showClaudeChat(null);
                           case _ReaderTool.toc:
@@ -918,6 +975,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                           child: ListTile(
                             leading: Icon(Icons.auto_awesome_outlined),
                             title: Text('Claude'),
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: _ReaderTool.characters,
+                          child: ListTile(
+                            leading: Icon(Icons.hub_outlined),
+                            title: Text('Mapa de personajes'),
                           ),
                         ),
                         const PopupMenuItem(
@@ -1008,6 +1072,43 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   ),
                 ),
               ),
+              if (_referenceReturn != null &&
+                  !_showSearch &&
+                  _audioSession == null)
+                Positioned(
+                  bottom: 18,
+                  left: 12,
+                  right: 12,
+                  child: Center(
+                    child: Material(
+                      color: const Color(0xff252336),
+                      borderRadius: BorderRadius.circular(26),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: TextButton.icon(
+                              icon: const Icon(Icons.undo),
+                              label: const Text('Volver a la lectura'),
+                              onPressed: () {
+                                _webViewController?.runJavaScript(
+                                  'goToCfi(${jsonEncode(_referenceReturn)})',
+                                );
+                                setState(() => _referenceReturn = null);
+                              },
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Quedarme aquí',
+                            onPressed: () =>
+                                setState(() => _referenceReturn = null),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               if (_audioSession != null)
                 Positioned.fill(
                   child: AudioRucioPlayer(
@@ -1023,4 +1124,4 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   }
 }
 
-enum _ReaderTool { search, claude, toc, settings, audio }
+enum _ReaderTool { search, claude, characters, toc, settings, audio }

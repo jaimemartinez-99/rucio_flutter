@@ -30,6 +30,61 @@ String filler(int n) => List.generate(
 
 void main() {
   test(
+    'Incremental ranking matches fresh prefixes across splits, retries and backward jumps',
+    () async {
+      final sections = [
+        'Alba y Leo.\n\n${filler(35)}\n\nAlba recordó a Leo.',
+        '${filler(22)}\n\nViajó con Alba.\n\n${filler(22)}\n\nRevelación posterior.',
+      ];
+      final prefix = ReadingPrefixIndex(contextWith(sections).sections);
+      final service = ClaudeRetrievalService();
+      const query = 'Alba Leo';
+      for (final (section, offset) in [
+        (0, 900),
+        (0, 1401),
+        (0, 1402),
+        (0, 2875),
+        (1, 0),
+        (1, 2540),
+        (1, 6700),
+        (1, 3100),
+        (0, 1000),
+        (0, 1000),
+      ]) {
+        final before = [
+          ...sections.take(section),
+          if (offset > 0) sections[section].substring(0, offset),
+        ];
+        final size = before.join().length;
+        prefix.prepare(1, sections.last.length, sections.join().length);
+        prefix.prepare(section, offset, size);
+        final actual = await prefix.retrieve(
+          section,
+          offset,
+          size,
+          query,
+          maxCharacters: 2400,
+        );
+        final expected = await service.retrieve(
+          contextWith(before),
+          query,
+          null,
+          maxCharacters: 2400,
+        );
+        expect(actual.sourceCharacters, size);
+        expect(actual.sourceSections, before.length);
+        expect(
+          actual.passages.map(
+            (p) => (p.sectionIndex, p.start, p.end, p.text, p.chapterNumber),
+          ),
+          expected.passages.map(
+            (p) => (p.sectionIndex, p.start, p.end, p.text, p.chapterNumber),
+          ),
+        );
+      }
+    },
+  );
+  test(
     'Keeps a small prefix complete with exact source offsets and safe labels',
     () async {
       final context = contextWith([

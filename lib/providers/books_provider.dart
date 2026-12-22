@@ -13,6 +13,7 @@ import '../config/supabase_client_provider.dart';
 import '../models/book.dart';
 import '../models/epub_metadata.dart';
 import '../services/epub_metadata_service.dart';
+import '../services/character_map_repository.dart';
 import 'auth_provider.dart';
 
 class BooksState {
@@ -203,6 +204,7 @@ class BooksNotifier extends StateNotifier<BooksState> {
     if (userId == null) return;
 
     await _db.from('books').delete().eq('id', book.id).eq('user_id', userId);
+    await CharacterMapRepository.clear(userId, book.id).catchError((_) {});
     if (book.filePath != null) {
       await Supabase.instance.client.storage.from('libros').remove([
         book.filePath!,

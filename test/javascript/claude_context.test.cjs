@@ -22,7 +22,7 @@ function fixture(t, chapters, maxCharacters) {
       cfiFromRange: range => new CFI(range, `/6/${(index + 1) * 2}`).toString()
     };
   });
-  const book = { load() {}, spine: { get: index => sections[index] } };
+  const book = { load() {}, spine: { length: sections.length, get: index => sections[index] } };
   t.after(() => { window.close(); windows.forEach(window => window.close()); });
   return { reader: context.create({ book, CFI, maxCharacters }), sections, loaded, CFI };
 }
@@ -33,6 +33,15 @@ function point(section, selector, offset) {
   range.collapse(true);
   return section.cfiFromRange(range);
 }
+
+test('Explicit complete book includes the last sentence and ignores non-linear endnotes', async t => {
+  const { reader, sections } = fixture(t, ['<p>Alba.</p>', '<h2>Capítulo XXXIV</h2><p>El fin.</p>', '<p> </p>', {text:'<p>Notas</p>',linear:false}]);
+  const all = await reader.complete();
+  assert.equal(all.percentage,100);
+  assert.equal(all.chapterNumber,34);
+  assert.equal(all.sections.at(-1).text,'Capítulo XXXIV\n\nEl fin.');
+  assert.equal((await reader.read(point(sections[0],'p',1))).sections[0].text,'A');
+});
 
 test('Only previous sections and the exact current prefix reach the context', async t => {
   const { reader, sections, loaded } = fixture(t, [
@@ -103,4 +112,32 @@ test('Invalid CFIs, failed chapters and oversized prefixes fail without partial 
   await assert.rejects(reader.read(point(sections[0], 'p', 10)), /demasiado grande/);
   const failed = fixture(t, [{ text: '<p>Missing text.</p>', fail: true }, '<p>Now.</p>']);
   await assert.rejects(failed.reader.read(point(failed.sections[1], 'p', 4)), /Load failed/);
+});
+test('References reuse only the verified section list for this exact cutoff', async t => {
+  const { reader, sections, loaded } = fixture(t, ['<p>Alba.</p>', '<p> </p>', '<p>Otra.</p>', '<p>Fin. Después.</p>']);
+  const cfi = point(sections[3], 'p', 4);
+  await reader.read(cfi);
+  loaded.length = 0;
+  const refs = [{section: 1, offset: 0, quote: 'Otra'}, {section: 2, offset: 0, quote: 'Fin'}];
+  const result = await reader.read(cfi, refs);
+  assert.equal(result.ranges.length, 2);
+  assert.deepEqual(loaded, [3, 2]);
+  await assert.rejects(reader.read(cfi, [{section: 2, offset: 5, quote: 'Después'}]));
+  await assert.rejects(reader.read(point(sections[0], 'p', 4), refs));
+  await reader.read(cfi);
+  sections[2].document.querySelector('p').textContent = 'Otra frase.';
+  await assert.rejects(reader.read(cfi, refs), /ha cambiado/);
+});
+test('Map references resolve to the original range across markup, whitespace and Unicode', async t => {
+  const { reader, sections, CFI } = fixture(t, ['<p>Antes.</p>', '<p>  Luz  🌙 <em>tenía</em>   ojos verdes. Futuro</p>']);
+  const s = sections[1];
+  const r = s.document.createRange();
+  r.setStart(s.document.querySelector('p').lastChild, 15);
+  r.collapse(true);
+  const cfi = s.cfiFromRange(r);
+  const ref = {section: 1, offset: 4, quote: '🌙 tenía ojos verdes'};
+  const {ranges} = await reader.read(cfi, [ref]);
+  assert.equal(new CFI(ranges[0]).toRange(s.document).toString(), '🌙 tenía   ojos verdes');
+  await assert.rejects(reader.read(cfi, [{...ref, quote: ref.quote + '. Futuro'}]));
+  await assert.rejects(reader.read(cfi, [{...ref, section: 2}]));
 });

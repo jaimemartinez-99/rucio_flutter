@@ -20,6 +20,7 @@
   <div id="selection-bar">
     <button onclick="highlightSelection()">Highlight</button>
     <button class="accent" onclick="addNoteSelection()">Añadir nota</button>
+    <button onclick="sendSelectionAction('character')">Ficha de personaje</button>
     <button onclick="askClaudeSelection()">Claude</button>
     <button onclick="translateSelection()">Traducir</button>
     <button onclick="saveToVocablingoSelection()">Vocablingo</button>
@@ -533,13 +534,13 @@
     function addNoteSelection() { sendSelectionAction('note'); }
     function askClaudeSelection() { sendSelectionAction('claude'); }
     var claudeContextReader;
-    async function requestClaudeContext(requestId, cfi) {
+    async function requestClaudeContext(requestId, cfi, refs, complete) {
       try {
         if (!claudeContextReader) claudeContextReader = RucioClaudeContext.create({
           book: book,
           CFI: ePub.CFI
         });
-        var context = await claudeContextReader.read(cfi);
+        var context = complete === true ? await claudeContextReader.complete() : await claudeContextReader.read(cfi, refs);
         postToFlutter('ClaudeContext', JSON.stringify({ requestId: requestId, context: context }));
       } catch (error) {
         postToFlutter('ClaudeContext', JSON.stringify({ requestId: requestId, error: error.message || 'No se pudo extraer el texto leído.' }));
