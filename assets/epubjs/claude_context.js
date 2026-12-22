@@ -39,10 +39,12 @@
   function prefixText(doc, cutoff, anchors) {
     var paragraphs = [], lastBlock = null;
     for (var node of readableNodes(doc)) {
-      var range = doc.createRange();
-      range.setStart(node, 0);
-      range.collapse(true);
-      if (cutoff && range.compareBoundaryPoints(0, cutoff) >= 0) break;
+      if (cutoff) {
+        var range = doc.createRange();
+        range.setStart(node, 0);
+        range.collapse(true);
+        if (range.compareBoundaryPoints(0, cutoff) >= 0) break;
+      }
       var end = cutoff && cutoff.startContainer === node ? cutoff.startOffset : node.length;
       var text = node.textContent.slice(0, end);
       var block = blockFor(node);
@@ -114,6 +116,7 @@
 
   function create(options) {
     var queue = Promise.resolve();
+    var prefix = null;
     async function read(cfi, refs) {
       if (typeof cfi !== 'string' || !/^epubcfi\(.+\)$/.test(cfi)) throw new Error('No se pudo determinar el límite de lectura.');
       var book = options.book;
@@ -143,7 +146,31 @@
         });
         if (!valid || !sameBase || element !== cutoff.startContainer || (parsed.path.terminal.offset || 0) !== cutoff.startOffset) throw new Error('La posición de lectura no se pudo verificar.');
       }
-      var sections = [], characters = 0, ranges = [];
+      var sections = [], characters = 0, ranges = [], spine = [];
+      if (refs && prefix && prefix.cfi === cutoffCfi) {
+        var groups = new Map();
+        refs.forEach(function(ref, i) {
+          if (!Number.isInteger(ref.section) || !prefix.spine[ref.section]) throw new Error('La cita está fuera del texto leído.');
+          if (!groups.has(ref.section)) groups.set(ref.section, []);
+          groups.get(ref.section).push(i);
+        });
+        for (var [id, indices] of groups) {
+          var source = prefix.spine[id];
+          var item = book.spine.get(source.index);
+          if (!item || item.href !== source.href || item.linear === false || item.linear === 'no') throw new Error('La sección ha cambiado.');
+          var current = source.index === target.index;
+          var refDoc = doc;
+          if (!current) {
+            var content = await item.load(book.load.bind(book));
+            refDoc = item.document || content.ownerDocument || content;
+          }
+          var anchors = [];
+          var checked = prefixText(refDoc, current ? cutoff : null, anchors);
+          if (checked !== source.text) throw new Error('El texto del libro ha cambiado.');
+          for (var position of indices) ranges[position] = anchor(item, refDoc, checked, anchors, refs[position]);
+        }
+        return { ranges: ranges };
+      }
       for (var index = 0; index <= target.index; index++) {
         var section = book.spine.get(index);
         if (!section) throw new Error('Falta un capítulo anterior en el libro.');
@@ -164,8 +191,12 @@
         });
         characters += text.length;
         if (characters > (options.maxCharacters || 2000000)) throw new Error('El texto leído es demasiado grande para adjuntarlo completo. No se ha enviado la consulta.');
-        if (text) sections.push({ href: section.href, text: text, isCurrent: index === target.index });
+        if (text) {
+          sections.push({ href: section.href, text: text, isCurrent: index === target.index });
+          spine.push({ index: index, href: section.href, text: text });
+        }
       }
+      prefix = { cfi: cutoffCfi, spine: spine };
       if (refs) {
         if (refs.some((ref, i) => !ranges[i])) throw new Error('La cita está fuera del texto leído.');
         return { ranges: ranges };

@@ -113,6 +113,21 @@ test('Invalid CFIs, failed chapters and oversized prefixes fail without partial 
   const failed = fixture(t, [{ text: '<p>Missing text.</p>', fail: true }, '<p>Now.</p>']);
   await assert.rejects(failed.reader.read(point(failed.sections[1], 'p', 4)), /Load failed/);
 });
+test('References reuse only the verified section list for this exact cutoff', async t => {
+  const { reader, sections, loaded } = fixture(t, ['<p>Alba.</p>', '<p> </p>', '<p>Otra.</p>', '<p>Fin. Después.</p>']);
+  const cfi = point(sections[3], 'p', 4);
+  await reader.read(cfi);
+  loaded.length = 0;
+  const refs = [{section: 1, offset: 0, quote: 'Otra'}, {section: 2, offset: 0, quote: 'Fin'}];
+  const result = await reader.read(cfi, refs);
+  assert.equal(result.ranges.length, 2);
+  assert.deepEqual(loaded, [3, 2]);
+  await assert.rejects(reader.read(cfi, [{section: 2, offset: 5, quote: 'Después'}]));
+  await assert.rejects(reader.read(point(sections[0], 'p', 4), refs));
+  await reader.read(cfi);
+  sections[2].document.querySelector('p').textContent = 'Otra frase.';
+  await assert.rejects(reader.read(cfi, refs), /ha cambiado/);
+});
 test('Map references resolve to the original range across markup, whitespace and Unicode', async t => {
   const { reader, sections, CFI } = fixture(t, ['<p>Antes.</p>', '<p>  Luz  🌙 <em>tenía</em>   ojos verdes. Futuro</p>']);
   const s = sections[1];
