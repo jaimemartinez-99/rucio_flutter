@@ -93,7 +93,16 @@ void main() {
             ),
           ),
         );
-        final cfi = jsonEncode(evidence['context']['ranges'][0]);
+        final cached = jsonDecode(
+          await call(
+            'ClaudeContext',
+            () => web.runJavaScript(
+              'requestClaudeContext(4,${jsonEncode(cutoff)},$refs)',
+            ),
+          ),
+        );
+        expect(cached['context']['ranges'], evidence['context']['ranges']);
+        final cfi = jsonEncode(cached['context']['ranges'][0]);
         final actual = await call(
           'Probe',
           () => web.runJavaScript('''
