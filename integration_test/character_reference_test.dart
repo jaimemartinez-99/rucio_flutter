@@ -82,6 +82,26 @@ void main() {
           complete['context']['sections'][0]['text'],
           endsWith('El secreto'),
         );
+        final chapters = jsonDecode(
+          await call(
+            'ClaudeContext',
+            () =>
+                web.runJavaScript('requestClaudeContext(5,null,null,false,{})'),
+          ),
+        );
+        expect(chapters['context']['labels'], ['Capítulo de prueba']);
+        final summary = jsonDecode(
+          await call(
+            'ClaudeContext',
+            () => web.runJavaScript(
+              'requestClaudeContext(6,null,null,false,{range:{first:0,last:0}})',
+            ),
+          ),
+        );
+        expect(
+          summary['context']['sections'][0]['text'],
+          'Luz se mudó a Madrid.\n\nEl secreto',
+        );
         final refs = jsonEncode([
           {'section': 0, 'offset': 4, 'quote': 'se mudó a Madrid'},
         ]);

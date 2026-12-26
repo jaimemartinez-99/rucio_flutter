@@ -382,7 +382,7 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
         Padding(
           key: identical(message, state.messages.last) ? _latest : null,
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _MessageBubble(message: message),
+          child: ClaudeMessageBubble(message: message),
         ),
       if (state.isLoading || _isPreparingContext)
         const LinearProgressIndicator(),
@@ -509,10 +509,10 @@ class _ClaudeChatSheetState extends ConsumerState<ClaudeChatSheet> {
   }
 }
 
-class _MessageBubble extends StatelessWidget {
+class ClaudeMessageBubble extends StatelessWidget {
   final ClaudeMessage message;
 
-  const _MessageBubble({required this.message});
+  const ClaudeMessageBubble({super.key, required this.message});
 
   @override
   Widget build(BuildContext context) {

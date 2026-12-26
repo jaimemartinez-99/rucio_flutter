@@ -23,6 +23,10 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  bool SetFullscreen(bool enabled);
+  WINDOWPLACEMENT placement_ = {};
+  LONG_PTR windowed_style_ = 0;
+
   // The project to run.
   flutter::DartProject project_;
 

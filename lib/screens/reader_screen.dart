@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +25,7 @@ import '../services/google_tts_service.dart';
 import '../widgets/audiorucio_player.dart';
 import '../widgets/book_progress_bar.dart';
 import '../widgets/claude_chat_sheet.dart';
+import '../widgets/claude_summary_sheet.dart';
 import '../widgets/epub_footnote_dialog.dart';
 import '../widgets/highlight_type_picker.dart';
 import '../widgets/note_editor_sheet.dart';
@@ -61,6 +63,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   bool _isLoading = true;
   String? _loadError;
   bool _showChrome = true;
+  static const _window = MethodChannel('com.rucio/window');
+  bool get _hasFullscreen => defaultTargetPlatform == TargetPlatform.windows;
+  bool _fullscreen = false;
+  bool _switchingWindow = false;
+  bool _showExitButton = false;
   bool _showSearch = false;
   String _searchQuery = '';
   final List<SearchResult> _searchResults = [];
@@ -293,10 +300,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           }
         case 'note':
           if (cfi != null && cfi.isNotEmpty) await _createNote(cfi, text);
-        case 'character':
-          await _openCharacterMap(lookup: text);
         case 'claude':
-          _showClaudeChat(text, selectedCfi: cfi);
+          await _showClaudeMenu(selectedText: text, selectedCfi: cfi);
         case 'translate':
           _showTranslation(text);
         case 'vocablingo':
@@ -451,6 +456,76 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     );
   }
 
+  Future<void> _showClaudeMenu({
+    String? selectedText,
+    String? selectedCfi,
+  }) async {
+    final tool = await showModalBottomSheet<_ClaudeTool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            for (final option in _ClaudeTool.values)
+              ListTile(
+                leading: Icon(option.icon),
+                title: Text(option.label),
+                subtitle:
+                    selectedText != null && option == _ClaudeTool.characters
+                    ? Text(
+                        'Ficha de personaje · $selectedText',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    : null,
+                onTap: () => Navigator.pop(context, option),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || tool == null) return;
+    switch (tool) {
+      case _ClaudeTool.ask:
+        _showClaudeChat(selectedText, selectedCfi: selectedCfi);
+      case _ClaudeTool.characters:
+        await _openCharacterMap(lookup: selectedText);
+      case _ClaudeTool.summary:
+        await showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          showDragHandle: true,
+          builder: (_) => ClaudeSummarySheet(
+            bookId: widget.bookId,
+            loadChapters: () async {
+              final data = await _requestClaudeData('null, null, false, {}');
+              return (data['labels'] as List).cast<String>();
+            },
+            loadRange: (first, last, label) async {
+              final range = jsonEncode({
+                'range': {'first': first, 'last': last},
+              });
+              final data = await _requestClaudeData(
+                'null, null, false, $range',
+              );
+              return ClaudeReadingContext(
+                cutoffCfi: data['cutoffCfi'] as String,
+                location: label,
+                boundaryLabel: 'Resumen por capítulos · $label',
+                sections: (data['sections'] as List)
+                    .cast<Map<String, dynamic>>()
+                    .map(ClaudeContextSection.fromJson)
+                    .toList(growable: false),
+              );
+            },
+          ),
+        );
+    }
+  }
+
   void _showClaudeChat(String? selectedText, {String? selectedCfi}) {
     final cutoff = selectedCfi ?? _currentCfi;
     final location = _claudeReadingContext;
@@ -525,27 +600,32 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     List<Map<String, dynamic>>? refs,
     bool whole = false,
   }) async {
-    final controller = _webViewController;
-    if (!mounted || controller == null || cfi == null || cfi.isEmpty) {
+    if (cfi == null || cfi.isEmpty) {
       throw StateError(
         'No se pudo determinar la posición de lectura. La consulta no se ha enviado.',
       );
+    }
+    final extra = whole
+        ? ', null, true'
+        : refs == null
+        ? ''
+        : ', ${jsonEncode(refs)}';
+    return _requestClaudeData('${jsonEncode(cfi)}$extra');
+  }
+
+  Future<Map<String, dynamic>> _requestClaudeData(String arguments) async {
+    final controller = _webViewController;
+    if (!mounted || controller == null) {
+      throw StateError('El lector no está disponible.');
     }
     final id = ++_claudeRequestId;
     final request = Completer<Map<String, dynamic>>();
     _claudeRequests[id] = request;
     try {
       final response = request.future.timeout(const Duration(seconds: 60));
-      final extra = whole
-          ? ', null, true'
-          : refs == null
-          ? ''
-          : ', ${jsonEncode(refs)}';
       unawaited(
         controller
-            .runJavaScript(
-              'requestClaudeContext($id, ${jsonEncode(cfi)}$extra)',
-            )
+            .runJavaScript('requestClaudeContext($id, $arguments)')
             .catchError((Object error) {
               if (!request.isCompleted) {
                 request.completeError(
@@ -636,6 +716,41 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     if (!mounted) return;
     setState(() => _showChrome = !_showChrome);
   }
+
+  Future<void> _toggleFullscreen() async {
+    if (_switchingWindow) return;
+    _switchingWindow = true;
+    final enabled = !_fullscreen;
+    try {
+      await _window.invokeMethod<void>('setFullscreen', enabled);
+      if (!mounted) return;
+      if (enabled && _showSearch) _closeSearch();
+      setState(() {
+        _fullscreen = enabled;
+        _showChrome = !enabled;
+        _showExitButton = false;
+      });
+      _readerFocusNode.requestFocus();
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo cambiar la pantalla completa.'),
+          ),
+        );
+      }
+    } finally {
+      _switchingWindow = false;
+    }
+  }
+
+  Widget _fullscreenButton() => IconButton(
+    icon: Icon(_fullscreen ? Icons.fullscreen_exit : Icons.fullscreen),
+    tooltip: _fullscreen
+        ? 'Salir de pantalla completa (Esc)'
+        : 'Pantalla completa (F11)',
+    onPressed: _toggleFullscreen,
+  );
 
   void _saveProgress() {
     ref.read(progressProvider(widget.bookId).notifier).flushProgress();
@@ -841,6 +956,13 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
 
   @override
   void dispose() {
+    if (_fullscreen || _switchingWindow) {
+      unawaited(
+        _window
+            .invokeMethod<void>('setFullscreen', false)
+            .catchError((Object _) {}),
+      );
+    }
     _audioLifecycle.dispose();
     for (final request in _claudeRequests.values) {
       if (!request.isCompleted) {
@@ -877,6 +999,14 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       focusNode: _readerFocusNode,
       autofocus: true,
       onKeyEvent: (_, event) {
+        if (_hasFullscreen &&
+            event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.f11 ||
+                (_fullscreen &&
+                    event.logicalKey == LogicalKeyboardKey.escape))) {
+          unawaited(_toggleFullscreen());
+          return KeyEventResult.handled;
+        }
         if (_showSearch || _audioSession != null || event is! KeyDownEvent) {
           return KeyEventResult.ignored;
         }
@@ -929,10 +1059,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                       tooltip: 'Biblioteca',
                       onPressed: () => context.go('/'),
                     ),
+                    if (_hasFullscreen) _fullscreenButton(),
                     IconButton(
                       icon: const Icon(Icons.save_outlined),
                       tooltip: 'Guardar progreso',
                       onPressed: _saveProgress,
+                    ),
+                    TextButton.icon(
+                      onPressed: _isLoading ? null : _showClaudeMenu,
+                      icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                      label: const Text('Claude'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF10B981),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
                     ),
                     PopupMenuButton<_ReaderTool>(
                       tooltip: 'Herramientas de lectura',
@@ -941,10 +1081,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                         switch (tool) {
                           case _ReaderTool.search:
                             _toggleSearch();
-                          case _ReaderTool.characters:
-                            _openCharacterMap();
-                          case _ReaderTool.claude:
-                            _showClaudeChat(null);
                           case _ReaderTool.toc:
                             _showToc();
                           case _ReaderTool.settings:
@@ -971,20 +1107,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                           ),
                         ),
                         const PopupMenuItem(
-                          value: _ReaderTool.claude,
-                          child: ListTile(
-                            leading: Icon(Icons.auto_awesome_outlined),
-                            title: Text('Claude'),
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: _ReaderTool.characters,
-                          child: ListTile(
-                            leading: Icon(Icons.hub_outlined),
-                            title: Text('Mapa de personajes'),
-                          ),
-                        ),
-                        const PopupMenuItem(
                           value: _ReaderTool.toc,
                           child: ListTile(
                             leading: Icon(Icons.list),
@@ -1003,120 +1125,144 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                   ],
                 )
               : null,
-          body: Stack(
-            key: _readerViewportKey,
-            fit: StackFit.expand,
-            children: [
-              if (_loadError != null)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_loadError!, textAlign: TextAlign.center),
+          body: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerHover: (event) {
+              if (!_fullscreen || _showChrome || _audioSession != null) return;
+              final show = event.localPosition.dy < (_showExitButton ? 64 : 24);
+              if (show != _showExitButton) {
+                setState(() => _showExitButton = show);
+              }
+            },
+            child: Stack(
+              key: _readerViewportKey,
+              fit: StackFit.expand,
+              children: [
+                if (_loadError != null)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(_loadError!, textAlign: TextAlign.center),
+                    ),
+                  )
+                else if (_webViewController != null)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    right: _audioReaderSize == null ? 0 : null,
+                    bottom: _audioReaderSize == null ? 0 : null,
+                    width: _audioReaderSize?.width,
+                    height: _audioReaderSize?.height,
+                    child: _webViewController!.buildView(),
                   ),
-                )
-              else if (_webViewController != null)
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  right: _audioReaderSize == null ? 0 : null,
-                  bottom: _audioReaderSize == null ? 0 : null,
-                  width: _audioReaderSize?.width,
-                  height: _audioReaderSize?.height,
-                  child: _webViewController!.buildView(),
-                ),
-              if (_isLoading)
-                const ColoredBox(
-                  color: Color(0xFF0F0E17),
-                  child: RucioLoading(),
-                ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(2),
+                if (_isLoading)
+                  const ColoredBox(
+                    color: Color(0xFF0F0E17),
+                    child: RucioLoading(),
                   ),
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: _percentage,
-                    builder: (_, value, _) => BookProgressBar(
-                      percentage: value,
-                      completed: completed,
+                if (!_fullscreen || _showChrome)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(2),
+                      ),
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _percentage,
+                        builder: (_, value, _) => BookProgressBar(
+                          percentage: value,
+                          completed: completed,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: IgnorePointer(
-                  ignoring: !_showSearch,
-                  child: AnimatedSlide(
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.easeOutCubic,
-                    offset: _showSearch ? Offset.zero : const Offset(-1.1, 0),
-                    child: SizedBox(
-                      width: isMobile ? screenWidth * 0.92 : 400,
-                      child: Material(
-                        color: const Color(0xFF1A1827),
-                        elevation: 12,
-                        child: SearchPanel(
-                          key: _searchPanelKey,
-                          initialQuery: _searchQuery,
-                          focusNode: _searchFocusNode,
-                          onSearch: _onSearchChanged,
-                          onResultTap: _onSearchResultTap,
-                          onClose: _toggleSearch,
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: IgnorePointer(
+                    ignoring: !_showSearch,
+                    child: AnimatedSlide(
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeOutCubic,
+                      offset: _showSearch ? Offset.zero : const Offset(-1.1, 0),
+                      child: SizedBox(
+                        width: isMobile ? screenWidth * 0.92 : 400,
+                        child: Material(
+                          color: const Color(0xFF1A1827),
+                          elevation: 12,
+                          child: SearchPanel(
+                            key: _searchPanelKey,
+                            initialQuery: _searchQuery,
+                            focusNode: _searchFocusNode,
+                            onSearch: _onSearchChanged,
+                            onResultTap: _onSearchResultTap,
+                            onClose: _toggleSearch,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              if (_referenceReturn != null &&
-                  !_showSearch &&
-                  _audioSession == null)
-                Positioned(
-                  bottom: 18,
-                  left: 12,
-                  right: 12,
-                  child: Center(
-                    child: Material(
-                      color: const Color(0xff252336),
-                      borderRadius: BorderRadius.circular(26),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: TextButton.icon(
-                              icon: const Icon(Icons.undo),
-                              label: const Text('Volver a la lectura'),
-                              onPressed: () {
-                                _webViewController?.runJavaScript(
-                                  'goToCfi(${jsonEncode(_referenceReturn)})',
-                                );
-                                setState(() => _referenceReturn = null);
-                              },
+                if (_referenceReturn != null &&
+                    !_showSearch &&
+                    _audioSession == null)
+                  Positioned(
+                    bottom: 18,
+                    left: 12,
+                    right: 12,
+                    child: Center(
+                      child: Material(
+                        color: const Color(0xff252336),
+                        borderRadius: BorderRadius.circular(26),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: TextButton.icon(
+                                icon: const Icon(Icons.undo),
+                                label: const Text('Volver a la lectura'),
+                                onPressed: () {
+                                  _webViewController?.runJavaScript(
+                                    'goToCfi(${jsonEncode(_referenceReturn)})',
+                                  );
+                                  setState(() => _referenceReturn = null);
+                                },
+                              ),
                             ),
-                          ),
-                          IconButton(
-                            tooltip: 'Quedarme aquí',
-                            onPressed: () =>
-                                setState(() => _referenceReturn = null),
-                            icon: const Icon(Icons.close),
-                          ),
-                        ],
+                            IconButton(
+                              tooltip: 'Quedarme aquí',
+                              onPressed: () =>
+                                  setState(() => _referenceReturn = null),
+                              icon: const Icon(Icons.close),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              if (_audioSession != null)
-                Positioned.fill(
-                  child: AudioRucioPlayer(
-                    session: _audioSession!,
-                    onExit: _exitAudioRucio,
+                if (_fullscreen &&
+                    !_showChrome &&
+                    _showExitButton &&
+                    _audioSession == null)
+                  Positioned(
+                    top: 4,
+                    right: 8,
+                    child: Material(
+                      color: const Color(0xFF1A1827),
+                      shape: const CircleBorder(),
+                      child: _fullscreenButton(),
+                    ),
                   ),
-                ),
-            ],
+                if (_audioSession != null)
+                  Positioned.fill(
+                    child: AudioRucioPlayer(
+                      session: _audioSession!,
+                      onExit: _exitAudioRucio,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1124,4 +1270,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   }
 }
 
-enum _ReaderTool { search, claude, characters, toc, settings, audio }
+enum _ReaderTool { search, toc, settings, audio }
+
+enum _ClaudeTool {
+  characters('Mapa de personajes', Icons.hub_outlined),
+  ask('Preguntar a Claude', Icons.chat_bubble_outline),
+  summary('Resumen por capítulos', Icons.summarize_outlined);
+
+  const _ClaudeTool(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}

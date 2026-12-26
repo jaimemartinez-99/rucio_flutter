@@ -1,12 +1,31 @@
 class ArchiveSearch {
-  static const zLibraryHost = 'z-library.gy';
+  static const zLibraryHost = 'z-lib.sk';
+  static const zLibraryHosts = [
+    zLibraryHost,
+    'z-library.im',
+    'z-library.sk',
+    'z-lib.fm',
+    '1lib.sk',
+    'z-lib.gd',
+    'z-lib.gl',
+    'z-lib.by',
+    'z-library.website',
+    'zlib.bz',
+    'z-library.qa',
+    'z-library.ec',
+  ];
 
-  static Uri zLibrary(String query, {required bool spanish}) {
+  static Uri zLibrary(
+    String query, {
+    required bool spanish,
+    String host = zLibraryHost,
+  }) {
+    if (!zLibraryHosts.contains(host)) throw ArgumentError.value(host, 'host');
     final text = query.trim();
-    if (text.isEmpty) return Uri.https(zLibraryHost, '/');
+    if (text.isEmpty) return Uri.https(host, '/');
     return Uri(
       scheme: 'https',
-      host: zLibraryHost,
+      host: host,
       pathSegments: ['s', text, ''],
       queryParameters: {
         'extensions[]': 'EPUB',

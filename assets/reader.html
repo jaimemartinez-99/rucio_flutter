@@ -20,7 +20,6 @@
   <div id="selection-bar">
     <button onclick="highlightSelection()">Highlight</button>
     <button class="accent" onclick="addNoteSelection()">Añadir nota</button>
-    <button onclick="sendSelectionAction('character')">Ficha de personaje</button>
     <button onclick="askClaudeSelection()">Claude</button>
     <button onclick="translateSelection()">Traducir</button>
     <button onclick="saveToVocablingoSelection()">Vocablingo</button>
@@ -356,15 +355,10 @@
 
       function handlePageTap(x) {
         if (hasSelection()) return;
-        var pageWidth = win.innerWidth;
-        var pageX = x;
-        try {
-          var mgr = rendition && rendition.manager;
-          if (mgr && mgr.container && mgr.layout && mgr.layout.delta) {
-            pageWidth = mgr.layout.delta;
-            pageX = x - mgr.container.scrollLeft;
-          }
-        } catch (err) {}
+        var viewport = document.getElementById('viewer').getBoundingClientRect();
+        var frame = win.frameElement.getBoundingClientRect();
+        var pageWidth = viewport.width;
+        var pageX = frame.left + x - viewport.left;
         if (pageX < pageWidth * 0.25) { prevPage(); }
         else if (pageX < pageWidth * 0.75) { toggleUI(); }
         else { nextPage(); }
@@ -534,13 +528,20 @@
     function addNoteSelection() { sendSelectionAction('note'); }
     function askClaudeSelection() { sendSelectionAction('claude'); }
     var claudeContextReader;
-    async function requestClaudeContext(requestId, cfi, refs, complete) {
+    async function requestClaudeContext(requestId, cfi, refs, complete, summary) {
       try {
         if (!claudeContextReader) claudeContextReader = RucioClaudeContext.create({
           book: book,
-          CFI: ePub.CFI
+          CFI: ePub.CFI,
+          toc: function() { return RucioNavigation.toc(book); }
         });
-        var context = complete === true ? await claudeContextReader.complete() : await claudeContextReader.read(cfi, refs);
+        var context;
+        if (summary) {
+          await book.loaded.navigation;
+          context = await claudeContextReader.summary(summary.range);
+        } else {
+          context = complete === true ? await claudeContextReader.complete() : await claudeContextReader.read(cfi, refs);
+        }
         postToFlutter('ClaudeContext', JSON.stringify({ requestId: requestId, context: context }));
       } catch (error) {
         postToFlutter('ClaudeContext', JSON.stringify({ requestId: requestId, error: error.message || 'No se pudo extraer el texto leído.' }));

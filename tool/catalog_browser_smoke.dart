@@ -101,11 +101,11 @@ Future<void> main() async {
             """);
             report('Public record=$detail');
             if (const bool.fromEnvironment('TEST_PUBLIC_EPUB')) {
-              final started = await controller.executeScript(r"""
+              final started = await controller.executeScript("""
                 (() => {
                   const link = document.querySelector('a[href^="/dl/"]');
                   const text = document.body.innerText;
-                  if (!link || location.host !== 'z-library.gy' ||
+                  if (!link || location.host !== '${ArchiveSearch.zLibraryHost}' ||
                       !/quijote/i.test(document.title) || !/cervantes/i.test(text) ||
                       !/epub/i.test(text) || !link.getClientRects().length ||
                       !/log in|sign in|iniciar sesi[oó]n/i.test(text)) return false;

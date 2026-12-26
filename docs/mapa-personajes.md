@@ -1,11 +1,11 @@
 # Mapa de personajes
 
-Abre **Herramientas de lectura → Mapa de personajes**. Verás directamente el nombre sugerido, el alcance y el coste estimado. Pulsa **Generar mapa** para comenzar. Si ya hay mapas, usa **Crear nuevo mapa** para abrir el formulario. La generación es manual. Rucio conserva una versión por posición analizada y permite cambiar el nombre propuesto al crearla. El botón **Ver mapas del libro** abre la lista de versiones. Cada una conserva sus datos y sus posiciones manuales sin duplicar los bloques compartidos. Abrir un mapa existente, consultar sus fichas o reorganizarlo no hace consultas a Claude.
+Abre **Claude → Mapa de personajes** en la barra del lector. Verás directamente el nombre sugerido, el alcance y el coste estimado. Pulsa **Generar mapa** para comenzar. Si ya hay mapas, usa **Crear nuevo mapa** para abrir el formulario. La generación es manual. Rucio conserva una versión por posición analizada y permite cambiar el nombre propuesto al crearla. El botón **Ver mapas del libro** abre la lista de versiones. Cada una conserva sus datos y sus posiciones manuales sin duplicar los bloques compartidos. Abrir un mapa existente, consultar sus fichas o reorganizarlo no hace consultas a Claude.
 
 ## Uso
 
 - Elige **Hasta mi página** o **Libro completo · 100 %**. Si el libro está marcado como terminado o el lector ha llegado al 100 %, el primer mapa propone analizar la obra completa. La extracción llega al final de la última sección legible y conserva la página abierta.
-- Selecciona un nombre en el EPUB y pulsa **Ficha de personaje** para buscarlo en el mapa disponible. Si hay varias coincidencias puedes elegir una.
+- Selecciona un nombre en el EPUB y pulsa **Claude → Mapa de personajes** para buscar su ficha en el mapa disponible. Si hay varias coincidencias puedes elegir una.
 - Pulsa un personaje para abrir su ficha. Las relaciones y los acontecimientos se presentan por orden de aparición en el texto. Las interpretaciones se identifican en la ficha.
 - Toca un dato para leer la cita y usa **Ir al texto** para saltar al EPUB. **Volver a la lectura** recupera la posición anterior mientras el lector sigue abierto.
 - Busca por nombre o alias, filtra los tipos de relación y pulsa **Ver conexiones directas** para aislar un personaje. El aspa del filtro devuelve la vista general. Las flechas indican el sentido de la descripción. La ficha conserva los cambios anteriores de una relación.

@@ -18,8 +18,10 @@ class DiscoverScreen extends ConsumerStatefulWidget {
 
 class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   static const _preference = 'discover.archiveHost';
+  static const _zPreference = 'discover.zLibraryHost';
   final _form = GlobalKey<FormState>();
   String _host = ArchiveSearch.hosts.first;
+  String _zHost = ArchiveSearch.zLibraryHost;
   final _query = TextEditingController();
   bool _spanish = false;
   bool _opening = false;
@@ -162,10 +164,33 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     super.initState();
     SharedPreferences.getInstance().then((prefs) {
       final saved = ArchiveSearch.origin(prefs.getString(_preference) ?? '');
-      if (mounted && saved != null) {
-        setState(() => _host = saved.host);
+      final zHost = prefs.getString(_zPreference);
+      if (!mounted) return;
+      setState(() {
+        if (saved != null) _host = saved.host;
+        if (zHost != null && ArchiveSearch.zLibraryHosts.contains(zHost)) {
+          _zHost = zHost;
+        }
+      });
+    });
+  }
+
+  Future<void> _selectHost(String? value) async {
+    if (value == null) return;
+    final zLibrary = _source == Catalog.zLibrary;
+    setState(() {
+      if (zLibrary) {
+        _zHost = value;
+      } else {
+        _host = value;
       }
     });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(zLibrary ? _zPreference : _preference, value);
+    } catch (_) {
+      _message('No se pudo guardar el dominio para la próxima vez.');
+    }
   }
 
   @override
@@ -188,7 +213,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     final zLibrary = _source == Catalog.zLibrary;
     if (_opening || (!zLibrary && !_form.currentState!.validate())) return;
     final url = zLibrary
-        ? ArchiveSearch.zLibrary(_query.text, spanish: _spanish)
+        ? ArchiveSearch.zLibrary(_query.text, spanish: _spanish, host: _zHost)
         : ArchiveSearch.search(
             ArchiveSearch.origin(_host)!,
             _query.text,
@@ -201,10 +226,6 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       } else if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
         _message('No se pudo abrir el navegador.');
         return;
-      }
-      if (!zLibrary) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_preference, url.host);
       }
     } catch (_) {
       _message('No se pudo abrir la búsqueda.');
@@ -230,6 +251,9 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).textTheme;
+    final zLibrary = _source == Catalog.zLibrary;
+    final selectedHost = zLibrary ? _zHost : _host;
+    final hosts = zLibrary ? ArchiveSearch.zLibraryHosts : ArchiveSearch.hosts;
     return Scaffold(
       appBar: AppBar(title: const Text('Descubrir')),
       body: SafeArea(
@@ -299,26 +323,23 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  if (_source == Catalog.anna) ...[
+                  if (_source != Catalog.gutenberg) ...[
                     DropdownButtonFormField<String>(
-                      key: ValueKey(_host),
-                      initialValue: _host,
+                      key: ValueKey(selectedHost),
+                      initialValue: selectedHost,
                       isExpanded: true,
+                      menuMaxHeight: 320,
                       decoration: const InputDecoration(
                         labelText: 'Dominio del catálogo',
                         prefixIcon: Icon(Icons.language),
                       ),
                       items: [
-                        for (final host in ArchiveSearch.hosts)
+                        for (final host in hosts)
                           DropdownMenuItem(value: host, child: Text(host)),
                       ],
-                      onChanged: (value) {
-                        if (value != null) setState(() => _host = value);
-                      },
+                      onChanged: _selectHost,
                     ),
                     const SizedBox(height: 12),
-                  ],
-                  if (_source != Catalog.gutenberg) ...[
                     FilledButton.icon(
                       onPressed: _opening ? null : () => _search(),
                       icon: const Icon(Icons.search),
@@ -333,7 +354,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 12),
                         child: Text(
-                          'La búsqueda se abre en z-library.gy dentro de Rucio. Si el sitio pide verificar el navegador o iniciar sesión, hazlo allí.',
+                          'Si el sitio no carga, elige otro dominio y vuelve a intentarlo. Se conservarán la búsqueda y los filtros.',
                         ),
                       )
                     else

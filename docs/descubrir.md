@@ -4,7 +4,9 @@ Abre la brújula del buscador vacío en la biblioteca. La función `rucio-discov
 
 ## Z-Library
 
-Pulsa **Abrir Z-Library** para visitar la portada o introduce un título, autor o ISBN y pulsa **Buscar en Rucio**. La vista integrada abre la búsqueda directamente en `z-library.gy` con el filtro EPUB y, si lo activas, el de español. La consulta de Z-Library no pasa por la función de Supabase.
+Elige un **Dominio del catálogo**. Rucio recuerda tu elección en este dispositivo por separado para cada catálogo. Si el sitio no responde, vuelve a Descubrir y cambia el dominio. Se mantienen el texto y los filtros. La lista se basa en la [guía de acceso de la comunidad de Z-Library](https://www.reddit.com/r/zlibrary/wiki/index/access/) de octubre de 2026 y puede cambiar.
+
+Pulsa **Abrir Z-Library** para visitar la portada o introduce un título, autor o ISBN y pulsa **Buscar en Rucio**. La vista integrada abre la búsqueda en el dominio seleccionado con el filtro EPUB y, si lo activas, el de español. La consulta de Z-Library no pasa por la función de Supabase.
 
 Si el catálogo requiere una verificación o iniciar sesión, completa ese paso en el sitio. Las condiciones de acceso y la disponibilidad de los archivos dependen del catálogo. Rucio no solicita una clave de Z-Library. El botón **Buscar en el navegador** abre el navegador externo, cuya sesión puede ser distinta.
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -181,6 +182,15 @@ class RecordingClaude extends ClaudeNotifier {
     ClaudePreparedQuestion? preparedQuestion,
   }) async {
     context = readingContext;
+    state = ClaudeState(
+      messages: [
+        ClaudeMessage(
+          question: question,
+          answer: 'Respuesta simulada',
+          createdAt: DateTime(2026),
+        ),
+      ],
+    );
   }
 }
 
@@ -255,8 +265,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tester.tap(find.byTooltip('Herramientas de lectura'));
-      await tester.pumpAndSettle();
+      await tap('Claude');
       await tap('Mapa de personajes');
       expect(view.scripts.last, endsWith('null, true)'));
       expect(find.textContaining('Coste estimado'), findsOneWidget);
@@ -271,8 +280,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Cerrar mapa'));
       await tester.pumpAndSettle();
-      view.select('character', text: 'Luz');
+      view.select('claude', text: 'Luz');
       await tester.pumpAndSettle();
+      await tap('Mapa de personajes');
       expect(find.text('Se muda a Madrid.'), findsOneWidget);
       expect(store.calls, 1);
       await tester.pumpWidget(const SizedBox());
@@ -303,15 +313,13 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        await tester.tap(find.byTooltip('Herramientas de lectura'));
-        await tester.pumpAndSettle();
+        await tap('Claude');
         await tap('Mapa de personajes');
         expect(find.textContaining('USD'), findsOneWidget);
         expect(find.byType(TextFormField), findsOneWidget);
         await tap('Cancelar');
         expect(store.calls, 0);
-        await tester.tap(find.byTooltip('Herramientas de lectura'));
-        await tester.pumpAndSettle();
+        await tap('Claude');
         await tap('Mapa de personajes');
         await tap('Generar mapa');
         expect(store.calls, 1);
@@ -387,6 +395,8 @@ void main() {
       view.scripts.clear();
       view.select('claude');
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Preguntar a Claude'));
+      await tester.pumpAndSettle();
       expect(
         view.scripts.single,
         'requestClaudeContext(1, "epubcfi(/6/2!/4/2:0,/1:0,/1:9)")',
@@ -440,9 +450,9 @@ void main() {
       ),
     );
     view.scripts.clear();
-    await tester.tap(find.byTooltip('Herramientas de lectura'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Claude'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Preguntar a Claude'));
     await tester.pumpAndSettle();
     expect(
       view.scripts.single,
@@ -456,12 +466,79 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  for (final width in [360.0, 1200.0]) {
+    testWidgets(
+      'Claude validates, estimates and confirms a chapter range at $width',
+      (tester) async {
+        final view = FakeReaderWebView()
+          ..claudeContext = {
+            'labels': List.generate(10, (index) => 'Capítulo ${index + 1}'),
+          };
+        await openReader(tester, view, Size(width, 844));
+        view.scripts.clear();
+        Future<void> tap(Finder finder) async {
+          await tester.tap(finder);
+          await tester.pumpAndSettle();
+        }
+
+        await tap(find.text('Claude'));
+        expect(find.text('Mapa de personajes'), findsOneWidget);
+        expect(find.text('Preguntar a Claude'), findsOneWidget);
+        await tap(find.text('Resumen por capítulos'));
+        expect(view.scripts.single, endsWith('null, null, false, {})'));
+        expect(find.text('Calcular coste'), findsOneWidget);
+        await tap(find.byKey(const ValueKey('Capítulo inicial')));
+        await tap(find.text('Capítulo 5').last);
+        expect(find.textContaining('no puede ser posterior'), findsOneWidget);
+        expect(find.text('Calcular coste'), findsNothing);
+        expect(view.scripts, hasLength(1));
+        await tap(find.byKey(const ValueKey('Capítulo final')));
+        await tap(find.text('Capítulo 8').last);
+        view.claudeContext = {
+          'cutoffCfi': 'epubcfi(8)',
+          'sections': [
+            {
+              'href': 'text.xhtml',
+              'text': 'Texto de los capítulos cinco a ocho.',
+            },
+          ],
+        };
+        await tap(find.text('Calcular coste'));
+        expect(view.scripts.last, endsWith('{"range":{"first":4,"last":7}})'));
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ReaderScreen)),
+        );
+        final notifier =
+            container.read(claudeProvider('book').notifier) as RecordingClaude;
+        expect(notifier.context, isNull);
+        expect(find.textContaining('Coste máximo estimado'), findsOneWidget);
+        await tap(find.text('Generar resumen'));
+        expect(
+          notifier.context!.sections.single.text,
+          'Texto de los capítulos cinco a ocho.',
+        );
+        expect(
+          find.text('Resumen por capítulos · Capítulo 5 – Capítulo 8'),
+          findsOneWidget,
+        );
+        expect(find.text('Respuesta simulada'), findsOneWidget);
+        await tap(find.byKey(const ValueKey('Capítulo inicial')));
+        await tap(find.text('Capítulo 8').last);
+        expect(find.text('Generar resumen'), findsNothing);
+        expect(find.text('Calcular coste'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   testWidgets('A reader extraction failure blocks the Claude question', (
     tester,
   ) async {
     final view = FakeReaderWebView()..claudeError = 'Invalid position';
     await openReader(tester, view, const Size(390, 844));
     view.select('claude');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Preguntar a Claude'));
     await tester.pumpAndSettle();
     expect(
       tester
@@ -654,6 +731,47 @@ void main() {
     expect(find.text('Highlight guardado'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('Windows fullscreen preserves the page and restores the window', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.rucio/window');
+    final calls = <bool>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      expect(call.method, 'setFullscreen');
+      calls.add(call.arguments as bool);
+      return null;
+    });
+    final view = FakeReaderWebView();
+    await openReader(tester, view, const Size(1280, 800));
+    view.scripts.clear();
+    await tester.tap(find.byIcon(Icons.fullscreen));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(BookProgressBar), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(400, 400));
+    await mouse.moveTo(const Offset(600, 4));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.fullscreen_exit));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byType(BookProgressBar), findsOneWidget);
+    await mouse.removePointer();
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(view.scripts, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    expect(calls, [true, false, true, false, true, false]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('Page shortcuts and toolbar visibility use the common renderer', (
     tester,

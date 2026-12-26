@@ -1,5 +1,11 @@
 # Lector compartido
 
+## Pantalla completa en Windows
+
+Pulsa **Pantalla completa** junto a **Biblioteca** o usa **F11**. El lector ocupa el monitor de la ventana actual. Para salir, pulsa **Esc**, vuelve a pulsar **F11** o mueve el puntero al borde superior y pulsa el botón de salida en la esquina derecha. Al cerrar el libro se restaura la ventana anterior.
+
+El toque central muestra u oculta las herramientas de lectura sin cambiar el modo de ventana. Los laterales sirven para pasar de página.
+
 ## Audiorucio
 
 Windows y Android incluyen **Iniciar Audiorucio** en las herramientas y ajustes del lector. Abre un reproductor con portada, texto seleccionable, las voces Standard-H y Autonoe, pausa, saltos de −5/+15 segundos y volumen. Android permite seguir escuchando con la aplicación minimizada o la pantalla apagada, con controles multimedia del sistema. El audio utiliza una caché local de hasta 500 MiB por dispositivo. La configuración, las pruebas y el alcance de la siguiente iteración de highlights están en [Audiorucio](audiorucio.md).

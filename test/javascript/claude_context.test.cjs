@@ -6,7 +6,7 @@ const { JSDOM } = require('jsdom');
 const context = require('../../assets/epubjs/claude_context.js');
 const epub = fs.readFileSync(path.join(__dirname, '../../assets/epubjs/epub.min.js'), 'utf8');
 
-function fixture(t, chapters, maxCharacters) {
+function fixture(t, chapters, maxCharacters, toc = []) {
   const window = new JSDOM('', { runScripts: 'outside-only' }).window;
   window.eval(epub);
   const CFI = window.ePub.CFI;
@@ -22,10 +22,63 @@ function fixture(t, chapters, maxCharacters) {
       cfiFromRange: range => new CFI(range, `/6/${(index + 1) * 2}`).toString()
     };
   });
-  const book = { load() {}, spine: { length: sections.length, get: index => sections[index] } };
+  const book = { load() {}, spine: { length: sections.length, get: index =>
+    typeof index === 'string' ? sections.find(item => item.href === index) : sections[index] } };
   t.after(() => { window.close(); windows.forEach(window => window.close()); });
-  return { reader: context.create({ book, CFI, maxCharacters }), sections, loaded, CFI };
+  return { reader: context.create({ book, CFI, maxCharacters, toc: () => toc }), sections, loaded, CFI };
 }
+
+test('Summary includes exactly chapters 1–10 or 5–8 in a longer book', async t => {
+  const chapters = Array.from({ length: 12 }, (_, i) => 'Capítulo ' + (i + 1));
+  const toc = chapters.map((label, i) => ({ label, href: i + '.xhtml' }));
+  const { reader } = fixture(t, chapters.map(label => '<p>' + label + '</p>'), undefined, toc);
+  for (const [first, last] of [[1, 10], [5, 8]]) {
+    const range = await reader.summary({ first: first - 1, last: last - 1 });
+    assert.deepEqual(range.sections.map(section => section.text), chapters.slice(first - 1, last));
+  }
+});
+
+test('Summary uses nested EPUB chapter boundaries, including fragments in one XHTML', async t => {
+  const toc = [{label:'Parte', subitems:[
+    {label:'Cinco', href:'0.xhtml#cinco'},
+    {label:'Seis', href:'0.xhtml#seis'},
+    {label:'Siete', href:'3.xhtml#siete'}
+  ]}];
+  const { reader, loaded } = fixture(t, [
+    '<p>Cuatro</p><h2 id="cinco">5</h2><p>Texto</p><h2 id="seis">6</h2>',
+    '<p>Continuación</p>',
+    {text:'<p>Notas</p>', linear:false},
+    '<p>Última frase</p><h2 id="siete">7</h2><p>Futuro</p>',
+    '<p>Más tarde</p>'
+  ], undefined, toc);
+  assert.deepEqual((await reader.summary()).labels, ['Cinco','Seis','Siete']);
+  assert.deepEqual(loaded, []);
+  const five = await reader.summary({first:0,last:0});
+  assert.deepEqual(five.sections.map(s=>s.text), ['5\n\nTexto']);
+  assert.deepEqual(loaded, [0]);
+  const fiveSix = await reader.summary({first:0,last:1});
+  assert.deepEqual(fiveSix.sections.map(s=>s.text), ['5\n\nTexto\n\n6','Continuación','Última frase']);
+  assert.ok(!loaded.includes(4));
+  assert.ok(fiveSix.cutoffCfi.startsWith('epubcfi('));
+});
+
+test('Summary without a TOC uses linear sections and rejects reversed, missing or oversized ranges', async t => {
+  const {reader} = fixture(t, ['<p>Antes</p>','<p>Ahora</p>','<p>Después</p>'], 10);
+  assert.deepEqual((await reader.summary()).labels, ['Sección 1','Sección 2','Sección 3']);
+  const last = await reader.summary({first:2,last:2});
+  assert.deepEqual(last.sections.map(s=>s.text), ['Después']);
+  for (const range of [{first:1,last:0}, {first:-1,last:0}, {first:0,last:3}, {first:0,last:2}]) {
+    await assert.rejects(reader.summary(range));
+  }
+  const broken = fixture(t, ['<p>Antes</p><p>Futuro</p>'], undefined, [
+    {label:'Uno',href:'0.xhtml'}, {label:'Dos',href:'0.xhtml#missing'}
+  ]);
+  await assert.rejects(broken.reader.summary({first:0,last:0}), /límite/);
+  const unordered = fixture(t, ['<p id="one">Antes</p><p id="two">Después</p>'], undefined, [
+    {label:'Dos',href:'0.xhtml#two'}, {label:'Uno',href:'0.xhtml#one'}
+  ]);
+  await assert.rejects(unordered.reader.summary({first:0,last:1}), /orden/);
+});
 
 function point(section, selector, offset) {
   const range = section.document.createRange();

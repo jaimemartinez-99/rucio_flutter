@@ -71,6 +71,56 @@ const readingContext = ClaudeReadingContext(
 );
 
 void main() {
+  test(
+    'Chapter summaries count and submit the full chosen interval without search or other context',
+    () async {
+      final adapter = RecordingAdapter()..count = 38000;
+      final service = ClaudeService(
+        dio: Dio()..httpClientAdapter = adapter,
+        apiKey: 'test',
+      );
+      final longText = 'Lectura ' * 5000;
+      final context = ClaudeReadingContext(
+        cutoffCfi: 'epubcfi(4)',
+        sections: [
+          ClaudeContextSection(href: 'private.xhtml', text: 'Inicio $longText'),
+          const ClaudeContextSection(href: 'private.xhtml', text: 'Final'),
+        ],
+        title: 'Private book',
+        boundaryLabel: 'Resumen por capítulos · 5 – 8',
+        location: '5 – 8',
+      );
+      const mode = ClaudeReadingMode.economical;
+      final prepared = await service.prepareSummary(context, mode: mode);
+      expect(prepared.inputTokens, 38000);
+      expect(prepared.estimatedMaxUsd, closeTo(0.005848, 1e-10));
+      expect(adapter.requests, hasLength(1));
+      expect(prepared.question, context.boundaryLabel);
+      await service.ask(
+        prepared.question,
+        null,
+        readingContext: context,
+        mode: mode,
+        preparedQuestion: prepared,
+      );
+      expect(adapter.requests, hasLength(2));
+      for (final request in adapter.requests) {
+        expect(request.containsKey('tools'), isFalse);
+        expect(
+          request['messages'].single['content'],
+          'Inicio $longText\n\nFinal',
+        );
+        expect(request['system'], contains('Usa exclusivamente estos pasajes'));
+      }
+      adapter.count = 180001;
+      await expectLater(
+        service.prepareSummary(context, mode: mode),
+        throwsA(isA<ClaudeServiceException>()),
+      );
+      expect(adapter.requests, hasLength(3));
+    },
+  );
+
   test('External context is allowed without web access by default', () async {
     final adapter = RecordingAdapter();
     final service = ClaudeService(

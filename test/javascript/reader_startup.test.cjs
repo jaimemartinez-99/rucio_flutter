@@ -44,6 +44,29 @@ test('first display restores the saved position without reporting false zero pro
   assert.equal(JSON.parse(events.at(-1).message).percentage, null);
 });
 
+test('tap zones use the visible spread even with an offset chapter frame', async t => {
+  const { context, events } = open();
+  await context.displayPromise;
+  const dom = new JSDOM('<div id="viewer"><iframe></iframe></div>');
+  t.after(() => dom.window.close());
+  context.document = dom.window.document;
+  const frame = context.document.querySelector('iframe');
+  frame.getBoundingClientRect = () => ({ left: -1980 });
+  frame.parentNode.getBoundingClientRect = () => ({ left: 20, width: 1000 });
+  const win = frame.contentWindow;
+  const turns = [];
+  context.prevPage = () => turns.push('prev');
+  context.nextPage = () => turns.push('next');
+  context.injectTouchHandlers({ window: win, document: win.document });
+  const click = clientX => win.document.dispatchEvent(new win.MouseEvent('click', { clientX }));
+  click(2500);
+  assert.equal(events.at(-1).channel, 'ToggleUI');
+  assert.deepEqual(turns, []);
+  click(2100);
+  click(2900);
+  assert.deepEqual(turns, ['prev', 'next']);
+});
+
 test('rapid turns are serialized with at most one pending direction', async () => {
   const { context, rendition } = open();
   await context.displayPromise;

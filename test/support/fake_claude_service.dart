@@ -16,6 +16,19 @@ class FakeClaudeService extends ClaudeService {
   ClaudeRetrieval? retrieval;
 
   @override
+  Future<ClaudePreparedQuestion> prepareSummary(
+    ClaudeReadingContext context, {
+    required ClaudeReadingMode mode,
+    CancelToken? cancelToken,
+  }) => prepare(
+    context.boundaryLabel,
+    null,
+    readingContext: context,
+    mode: mode,
+    cancelToken: cancelToken,
+  );
+
+  @override
   Future<ClaudePreparedQuestion> prepare(
     String question,
     String? selectedText, {

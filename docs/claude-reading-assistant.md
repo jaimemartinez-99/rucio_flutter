@@ -1,5 +1,19 @@
 # Asistente de lectura de Claude
 
+Pulsa **Claude** en la barra del lector o tras seleccionar texto para abrir el [mapa de personajes](mapa-personajes.md), hacer una pregunta o resumir capítulos.
+
+## Resumen por capítulos
+
+En **Claude → Resumen por capítulos**, elige el capítulo inicial y el final. El intervalo incluye ambos extremos, aunque todavía no hayas llegado a ellos. Puedes resumir del 1 al 10, del 5 al 8 o un solo capítulo eligiéndolo en ambos campos. Si el inicio queda después del final, Rucio muestra un error y bloquea la consulta.
+
+Los desplegables siguen el orden del índice del EPUB e incluyen sus entradas anidadas. Si el libro carece de índice, aparecen las secciones del orden de lectura, que pueden diferir de los capítulos impresos. Rucio toma el texto desde la primera entrada seleccionada hasta el comienzo de la siguiente al capítulo final, o hasta el final del libro si es la última. Respeta las referencias dentro de una misma página XHTML. El alcance depende del índice que incluya la edición. Abrir el panel no cambia de página ni envía el libro a Claude.
+
+Pulsa **Calcular coste** para enviar a Anthropic el texto del intervalo y contar los tokens con el modelo elegido en el panel de preguntas. Rucio omite la selección original, los nombres de archivo, el historial y las búsquedas web. Si falta un límite, no hay texto legible o se superan dos millones de unidades UTF-16 o 180.000 tokens de entrada, Rucio bloquea la generación. En intervalos muy largos, prueba con menos capítulos.
+
+Comprueba el importe y pulsa **Generar resumen** para realizar la consulta de pago. Si cambias los capítulos, tendrás que volver a calcularlo. La respuesta se guarda junto con el intervalo y el consumo en **Claude → Preguntar a Claude → Historial**.
+
+## Preguntar a Claude
+
 El asistente usa RAG local: recorta el EPUB desde el comienzo hasta una posición CFI comprobada, busca pasajes relevantes dentro de ese prefijo y envía esos pasajes a Claude. Desde una selección, el límite es el final de esa selección. Desde el menú del lector, el límite es el comienzo de la página actual, para evitar incluir texto de esa página que todavía no se haya leído. El límite se fija al abrir el panel.
 
 No se incluyen capítulos posteriores, índice, notas semánticas, contenido oculto ni secciones fuera del orden de lectura. Los nombres de archivos y las etiquetas del índice tampoco se envían a Claude, porque pueden adelantar acontecimientos. La ubicación se verifica contra el documento antes de extraer texto. Al retroceder y abrir otra consulta, se vuelve a extraer el contexto hasta la nueva posición. No se mantiene un registro de qué capítulos se han leído realmente: un salto hacia delante cambia el límite de la consulta.
